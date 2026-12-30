@@ -68,6 +68,7 @@ import {
 import { peerTracesBlock, questionBlock } from "../src/lib/sanitize.js";
 import { extractVerdict, classifyGammaPolarity } from "../src/lib/analysis.js";
 import { buildFilename } from "../src/autoSave.js";
+import { generateDashboard } from "./arm-dashboard.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -942,6 +943,11 @@ async function main() {
         const rm = res.runMeta;
         console.log(`  ✓ Saved (${res.status}) in ${res.elapsed}s → ${path.relative(process.cwd(), res.savedPath)}`);
         console.log(`    disagree=${rm.disagreement ?? "—"} · jac=${rm.convergence?.toFixed(3) ?? "—"} · tfidf=${rm.tfidf_convergence?.toFixed(3) ?? "—"} · gate=${rm.polarity_gate_fired} · shift=${rm.verdict_shift_flagged} · unstable=${rm.baseline_unstable}\n`);
+        try {
+          generateDashboard();
+        } catch (dashErr) {
+          console.warn(`  ⚠ Dashboard refresh skipped: ${dashErr.message}`);
+        }
       } catch (err) {
         console.error(`  ✗ Run failed: ${err.message}\n`);
       }
