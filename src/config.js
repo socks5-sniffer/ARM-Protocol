@@ -3,6 +3,7 @@ export const PROVIDER_LABEL = {
   claude: "Claude",
   gpt: "GPT",
   gemini: "Gemini",
+  ollama: "Ollama (Local)",
 };
 
 const ANTHROPIC_MODEL = import.meta.env.VITE_ANTHROPIC_MODEL || "claude-sonnet-4-6";
@@ -13,15 +14,21 @@ const ANTHROPIC_MODEL = import.meta.env.VITE_ANTHROPIC_MODEL || "claude-sonnet-4
 //   gpt     → gpt-5.5-2026-04-23    (OpenAI dated snapshot, available via API since Apr 24 2026;
 //                                     "gpt-5.5-instant" is the ChatGPT consumer alias, not an API ID)
 //   gemini  → Gemini 3.5 Flash       (Google fast tier; replaces gemini-2.5-pro)
-// Override per-model via VITE_GPT_MODEL / VITE_GEMINI_MODEL env vars without a code push.
+//   ollama  → local Ollama runtime   (auto-discovered via /api/ollama/api/tags in the UI)
+// Override per-model via VITE_GPT_MODEL / VITE_GEMINI_MODEL / VITE_OLLAMA_MODEL env vars.
 // Server-side Gemini proxy allowlists these ids — see ALLOWED_GEMINI_MODELS in server.js.
 const GPT_MODEL    = import.meta.env.VITE_GPT_MODEL    || "gpt-5.5-2026-04-23";
 const GEMINI_MODEL = import.meta.env.VITE_GEMINI_MODEL || "gemini-3.5-flash";
+const OLLAMA_MODEL = import.meta.env.VITE_OLLAMA_MODEL || "llama3.1:8b";
+
+export const OLLAMA_NUM_CTX     = Number(import.meta.env.VITE_OLLAMA_NUM_CTX || 16384);
+export const OLLAMA_EMBED_MODEL = (import.meta.env.VITE_OLLAMA_EMBED_MODEL || "").trim();
 
 export const PROVIDER_MODEL = {
   claude: ANTHROPIC_MODEL,
   gpt:    GPT_MODEL,
   gemini: GEMINI_MODEL,
+  ollama: OLLAMA_MODEL,
 };
 
 // Provider API keys live ONLY server-side (server.js proxy / vite dev proxy).

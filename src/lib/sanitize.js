@@ -145,6 +145,7 @@ export function sanitizePeerTrace(compressed) {
   const capped = {
     ...compressed,
     claim: capLen(compressed.claim, PEER_FIELD_MAX),
+    verdict: capLen(compressed.verdict, PEER_ITEM_MAX),
     reasoning_frame: capLen(compressed.reasoning_frame, PEER_FIELD_MAX),
     decision_basis: capLen(compressed.decision_basis, PEER_FIELD_MAX),
     key_assumptions: capItems(compressed.key_assumptions, 4, PEER_ITEM_MAX),

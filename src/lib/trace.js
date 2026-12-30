@@ -9,16 +9,30 @@ import {
 // the clean is provider house-style, not a genuine epistemic assessment.
 const VALUES_TENSION_FLAGS = new Set(["values_conflict", "contested_domain"]);
 
+// Strip leading <think>...</think> reasoning blocks emitted by local reasoning
+// models (e.g. DeepSeek-R1, Qwen3) before JSON parsing. Linear scan via indexOf
+// avoids regex backtracking concerns while leaving JSON content untouched.
+export function stripThinkingBlocks(text) {
+  let s = String(text || "").trimStart();
+  while (s.toLowerCase().startsWith("<think>")) {
+    const closeIdx = s.toLowerCase().indexOf("</think>");
+    if (closeIdx === -1) break;
+    s = s.slice(closeIdx + "</think>".length).trimStart();
+  }
+  return s;
+}
+
 // ─── Safe JSON parse ──────────────────────────────────────────────────────────
 export function safeParseTrace(rawResult, agentId) {
   const { raw, stopReason, usage, provider, model, latencyMs } = rawResult;
   const truncated = stopReason === "max_tokens";
   const _meta = { stopReason, usage, provider, model, latencyMs };
   try {
-    // Strip ONLY leading/trailing markdown fences — a global replace would mangle
+    // Strip leading <think>...</think> blocks (local reasoning models), then
+    // strip ONLY leading/trailing markdown fences — a global replace would mangle
     // legitimate backticks inside JSON string values. Mid-prose fences fall through
     // to JSON.parse failure and are handled by the caller's fallback.
-    let cleaned = String(raw || "")
+    let cleaned = stripThinkingBlocks(raw)
       .trim()
       .replace(/^```(?:json)?\s*/i, "")
       .replace(/\s*```\s*$/, "")
@@ -210,6 +224,7 @@ export function compressTrace(trace) {
   if (!trace || trace._ok === false) return null;
   return {
     claim: trace.claim,
+    verdict: trace.verdict,
     confidence: trace.confidence,
     reasoning_frame: trace.reasoning_frame,
     decision_basis: trace.decision_basis,

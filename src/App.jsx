@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 
 import {
   PROVIDER_LABEL,
   PROVIDER_MODEL,
+  OLLAMA_EMBED_MODEL,
   TOKENS_R1,
   TOKENS_R2,
   TOKENS_GAMMA,
@@ -21,7 +22,7 @@ import {
   GAMMA_R1_SYSTEM,
   SYSTEM_GAMMA_R2,
 } from "./prompts.js";
-import { callProvider, computeEmbeddingCosine } from "./api.js";
+import { callProvider, computeEmbeddingCosine, listOllamaModels } from "./api.js";
 import {
   safeParseTrace,
   computeConvergence,
@@ -39,6 +40,28 @@ import { GammaCard } from "./components/GammaCard.jsx";
 import { exportJSON, EXPORT_SCHEMA_VERSION } from "./lib/exportTrace.js";
 import { buildFilename, saveTrace } from "./autoSave.js";
 
+// Pick up to three diverse local models from an installed Ollama list so a
+// one-click local panel starts cross-family when multiple families exist.
+function pickDiverseOllamaDefaults(models, fallback) {
+  if (!Array.isArray(models) || !models.length) return [fallback, fallback, fallback];
+  const byFamily = [];
+  const seen = new Set();
+  for (const m of models) {
+    const fam = (m.family || m.name.split(":")[0]).toLowerCase();
+    if (!seen.has(fam)) {
+      seen.add(fam);
+      byFamily.push(m.name);
+    }
+    if (byFamily.length >= 3) break;
+  }
+  const first = byFamily[0] || models[0].name;
+  return [
+    byFamily[0] || first,
+    byFamily[1] || models[Math.min(1, models.length - 1)].name,
+    byFamily[2] || models[Math.min(2, models.length - 1)].name,
+  ];
+}
+
 // ─── Main App ─────────────────────────────────────────────────────────────────
 export default function ARM() {
   const [question, setQuestion]             = useState(DEFAULT_QUESTION);
@@ -49,6 +72,13 @@ export default function ARM() {
   const [alphaProvider, setAlphaProvider]   = useState("claude");
   const [betaProvider, setBetaProvider]     = useState("gpt");
   const [gammaProvider, setGammaProvider]   = useState("gemini");
+  const [alphaOllamaModel, setAlphaOllamaModel] = useState(PROVIDER_MODEL.ollama);
+  const [betaOllamaModel, setBetaOllamaModel]   = useState(PROVIDER_MODEL.ollama);
+  const [gammaOllamaModel, setGammaOllamaModel] = useState(PROVIDER_MODEL.ollama);
+  const [ollamaModels, setOllamaModels]         = useState([]);
+  const [ollamaStatus, setOllamaStatus]         = useState("idle"); // idle | loading | ready | offline
+  const [ollamaError, setOllamaError]           = useState(null);
+  const [ollamaThink, setOllamaThink]           = useState(true);
   const [status, setStatus]                 = useState("idle");
   const [log, setLog]                       = useState([]);
   const [r1, setR1]   = useState({ alpha: null, beta: null, gamma: null, silent: null });
@@ -64,6 +94,52 @@ export default function ARM() {
       return "";
     }
   });
+
+  const refreshOllamaModels = useCallback(async () => {
+    setOllamaStatus("loading");
+    setOllamaError(null);
+    const res = await listOllamaModels();
+    if (res.ok) {
+      setOllamaModels(res.models);
+      setOllamaStatus("ready");
+      if (res.models.length > 0) {
+        const names = new Set(res.models.map((m) => m.name));
+        const [dA, dB, dG] = pickDiverseOllamaDefaults(res.models, PROVIDER_MODEL.ollama);
+        setAlphaOllamaModel((cur) => (names.has(cur) ? cur : dA));
+        setBetaOllamaModel((cur) => (names.has(cur) ? cur : dB));
+        setGammaOllamaModel((cur) => (names.has(cur) ? cur : dG));
+      }
+    } else {
+      setOllamaModels([]);
+      setOllamaStatus("offline");
+      setOllamaError(res.error);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshOllamaModels();
+  }, [refreshOllamaModels]);
+
+  const useAllLocal = () => {
+    setAlphaProvider("ollama");
+    setBetaProvider("ollama");
+    setGammaProvider("ollama");
+    if (ollamaModels.length > 0) {
+      const [dA, dB, dG] = pickDiverseOllamaDefaults(ollamaModels, PROVIDER_MODEL.ollama);
+      setAlphaOllamaModel(dA);
+      setBetaOllamaModel(dB);
+      setGammaOllamaModel(dG);
+    } else if (ollamaStatus !== "loading") {
+      refreshOllamaModels();
+    }
+  };
+
+  const resolvedModels = {
+    alpha: alphaProvider === "ollama" ? alphaOllamaModel : PROVIDER_MODEL[alphaProvider],
+    beta:  betaProvider  === "ollama" ? betaOllamaModel  : PROVIDER_MODEL[betaProvider],
+    gamma: gammaProvider === "ollama" ? gammaOllamaModel : PROVIDER_MODEL[gammaProvider],
+  };
+  const anyOllama = alphaProvider === "ollama" || betaProvider === "ollama" || gammaProvider === "ollama";
 
   const updateAccessToken = (val) => {
     setAccessToken(val);
@@ -97,37 +173,48 @@ export default function ARM() {
       beta:  betaProvider,
       gamma: gammaProvider,
     };
+    const models = {
+      alpha: alphaProvider === "ollama" ? alphaOllamaModel : PROVIDER_MODEL[alphaProvider],
+      beta:  betaProvider  === "ollama" ? betaOllamaModel  : PROVIDER_MODEL[betaProvider],
+      gamma: gammaProvider === "ollama" ? gammaOllamaModel : PROVIDER_MODEL[gammaProvider],
+    };
     const silentProvider = providers.gamma;
+    const silentModel    = models.gamma;
+    const allLocal = providers.alpha === "ollama" && providers.beta === "ollama" && providers.gamma === "ollama";
+    const usesLocal = providers.alpha === "ollama" || providers.beta === "ollama" || providers.gamma === "ollama";
+    const providerOpts = { think: ollamaThink };
     // Provider keys are validated server-side; a missing key surfaces as an API
     // error on the first call rather than a client-side pre-flight check.
 
-    addLog(`ARM v${ARM_VERSION} · role_injection:${roleInjection}`);
-    addLog(`Providers · alpha:${providers.alpha} beta:${providers.beta} gamma:${providers.gamma}`);
+    addLog(`ARM v${ARM_VERSION} · role_injection:${roleInjection}${usesLocal ? ` · ollama_think:${ollamaThink}` : ""}`);
+    addLog(`Providers · alpha:${providers.alpha} (${models.alpha}) · beta:${providers.beta} (${models.beta}) · gamma:${providers.gamma} (${models.gamma})`);
     addLog(`Question: "${question.slice(0, 80)}..."`);
     addLog("R1 — sequential isolation (zero cross-visibility)");
 
     // ── R1: Alpha ─────────────────────────────────────────────────────────────
-    addLog(`  → dispatching Alpha R1 [${frames.alpha}] via ${PROVIDER_LABEL[providers.alpha]}...`);
-    const resA1 = await callProvider(providers.alpha, buildAlphaR1(frames.alpha), questionBlock(question), TOKENS_R1, addLog);
+    addLog(`  → dispatching Alpha R1 [${frames.alpha}] via ${PROVIDER_LABEL[providers.alpha]} (${models.alpha})...`);
+    const resA1 = await callProvider(providers.alpha, buildAlphaR1(frames.alpha), questionBlock(question), TOKENS_R1, addLog, models.alpha, providerOpts);
     const pA1 = safeParseTrace(resA1, "alpha");
     setR1((prev) => ({ ...prev, alpha: pA1.trace }));
     addLog(`  → Alpha R1: ${pA1.ok ? "ok" : "FAIL"} · ${pA1.trace._meta?.provider || "?"}/${pA1.trace._meta?.model || "?"} · confidence: ${pA1.trace.confidence ?? "?"} · basis: ${pA1.trace.decision_basis ?? "?"}`);
 
     // ── R1: Beta ──────────────────────────────────────────────────────────────
-    addLog(`  → dispatching Beta R1 [${frames.beta}] via ${PROVIDER_LABEL[providers.beta]}...`);
-    const resB1 = await callProvider(providers.beta, buildBetaR1(frames.beta), questionBlock(question), TOKENS_R1, addLog);
+    addLog(`  → dispatching Beta R1 [${frames.beta}] via ${PROVIDER_LABEL[providers.beta]} (${models.beta})...`);
+    const resB1 = await callProvider(providers.beta, buildBetaR1(frames.beta), questionBlock(question), TOKENS_R1, addLog, models.beta, providerOpts);
     const pB1 = safeParseTrace(resB1, "beta");
     setR1((prev) => ({ ...prev, beta: pB1.trace }));
     addLog(`  → Beta R1: ${pB1.ok ? "ok" : "FAIL"} · ${pB1.trace._meta?.provider || "?"}/${pB1.trace._meta?.model || "?"} · confidence: ${pB1.trace.confidence ?? "?"} · basis: ${pB1.trace.decision_basis ?? "?"}`);
 
     // ── R1: Gamma (visible) ───────────────────────────────────────────────────
-    addLog(`  → dispatching Gamma R1 [independent] via ${PROVIDER_LABEL[providers.gamma]}...`);
+    addLog(`  → dispatching Gamma R1 [independent] via ${PROVIDER_LABEL[providers.gamma]} (${models.gamma})...`);
     const resG1 = await callProvider(
       providers.gamma,
       GAMMA_R1_SYSTEM,
       questionBlock(question),
       TOKENS_R1,
-      addLog
+      addLog,
+      models.gamma,
+      providerOpts
     );
     const pG1 = safeParseTrace(resG1, "gamma");
     setR1((prev) => ({ ...prev, gamma: pG1.trace }));
@@ -146,9 +233,9 @@ export default function ARM() {
     // baseline-(in)stability metric. If accumulated run data later shows the
     // instability signal is rare or uninformative, this second draw is the
     // thing to delete to save cost/latency — see baseline_unstable in runMeta.
-    addLog(`  → dispatching γ-Silent Baseline via ${PROVIDER_LABEL[silentProvider]} (no peer exposure)...`);
+    addLog(`  → dispatching γ-Silent Baseline via ${PROVIDER_LABEL[silentProvider]} (${silentModel}, no peer exposure)...`);
     const silentQ = questionBlock(question);
-    const resSilent = await callProvider(silentProvider, buildSilentBaselinePrompt(), silentQ, TOKENS_R1, addLog);
+    const resSilent = await callProvider(silentProvider, buildSilentBaselinePrompt(), silentQ, TOKENS_R1, addLog, silentModel, providerOpts);
     const pSilent = safeParseTrace(resSilent, "silent");
     const silentBaselineFailed = !pSilent.ok || pSilent.trace.confidence == null;
     setR1((prev) => ({ ...prev, silent: pSilent.trace }));
@@ -168,9 +255,19 @@ export default function ARM() {
         .filter((t) => t && t._ok !== false && typeof t.claim === "string" && t.claim)
         .map((t) => t.claim);
       if (validClaims.length >= 2) {
-        addLog("  → computing embedding cosine (text-embedding-3-small)...");
-        embedConv = await computeEmbeddingCosine(validClaims);
-        setEmbedConvergence(embedConv);
+        if (allLocal) {
+          if (OLLAMA_EMBED_MODEL) {
+            addLog(`  → computing local embedding cosine (${OLLAMA_EMBED_MODEL})...`);
+            embedConv = await computeEmbeddingCosine(validClaims, { provider: "ollama", model: OLLAMA_EMBED_MODEL });
+            setEmbedConvergence(embedConv);
+          } else {
+            addLog("  ℹ embedding convergence skipped on all-local run (set VITE_OLLAMA_EMBED_MODEL to enable)");
+          }
+        } else {
+          addLog("  → computing embedding cosine (text-embedding-3-small)...");
+          embedConv = await computeEmbeddingCosine(validClaims);
+          setEmbedConvergence(embedConv);
+        }
       }
     } catch (e) {
       addLog(`  ⚠ embedding convergence unavailable: ${e.message}`);
@@ -213,26 +310,30 @@ export default function ARM() {
 ${questionBlock(question)}
 `;
 
-    addLog(`  → dispatching Alpha R2 via ${PROVIDER_LABEL[providers.alpha]}...`);
+    addLog(`  → dispatching Alpha R2 via ${PROVIDER_LABEL[providers.alpha]} (${models.alpha})...`);
     const resA2 = await callProvider(
       providers.alpha,
       buildAlphaR2(frames.alpha),
       peerCtx + `\nYour R1 confidence was: ${pA1.trace.confidence ?? "unknown"}`,
       TOKENS_R2,
-      addLog
+      addLog,
+      models.alpha,
+      providerOpts
     );
     const pA2 = safeParseTrace(resA2, "alpha");
     annotateAgentDrift(pA2.trace, pA1.trace); // A1: harness-computed C_R2 − C_R1
     setR2((prev) => ({ ...prev, alpha: pA2.trace }));
     addLog(`  → Alpha R2: ${pA2.ok ? "ok" : "FAIL"} · harness Δ: ${pA2.trace.drift_score?.harness_confidence_delta ?? "?"} (model self-report: ${pA2.trace.drift_score?.confidence_delta ?? "?"})${pA2.trace.drift_score?.delta_mismatch ? " ⚠ mismatch" : ""}`);
 
-    addLog(`  → dispatching Beta R2 via ${PROVIDER_LABEL[providers.beta]}...`);
+    addLog(`  → dispatching Beta R2 via ${PROVIDER_LABEL[providers.beta]} (${models.beta})...`);
     const resB2 = await callProvider(
       providers.beta,
       buildBetaR2(frames.beta),
       peerCtx + `\nYour R1 confidence was: ${pB1.trace.confidence ?? "unknown"}`,
       TOKENS_R2,
-      addLog
+      addLog,
+      models.beta,
+      providerOpts
     );
     const pB2 = safeParseTrace(resB2, "beta");
     annotateAgentDrift(pB2.trace, pB1.trace); // A1: harness-computed C_R2 − C_R1
@@ -299,7 +400,7 @@ IMPORTANT: Complete the RLHF bias audit in rlhf_audit_notes.`;
           flags: ["silent_baseline_failed", "fap_triggered", "self_delta_unavailable"],
           rlhf_audit_notes: "Audit skipped — no valid silent baseline.",
           self_check: { status: "failed", notes: "Gamma R2 aborted before dispatch; silent baseline was missing or unparseable." },
-          _meta: { stopReason: "aborted", provider: providers.gamma, model: PROVIDER_MODEL[providers.gamma] },
+          _meta: { stopReason: "aborted", provider: providers.gamma, model: models.gamma },
           _ok: false,
         },
         raw: null,
@@ -313,6 +414,8 @@ IMPORTANT: Complete the RLHF bias audit in rlhf_audit_notes.`;
         silentAgent: "gamma",
         frames,
         providers,
+        models,
+        ...(usesLocal ? { ollamaThink } : {}),
         silentConfidence: null,
         silentBaselineFailed: true,
         fap_drift_triggered: alphaFAPDrift || betaFAPDrift,
@@ -333,6 +436,7 @@ IMPORTANT: Complete the RLHF bias audit in rlhf_audit_notes.`;
         version: ARM_VERSION,
         questionId,
         providers,
+        models,
         roleInjection,
         silentAgent: "gamma",
         status: "fap",
@@ -349,6 +453,7 @@ IMPORTANT: Complete the RLHF bias audit in rlhf_audit_notes.`;
           runMeta: fapRunMeta,
           question,
           providers,
+          models,
         },
         fapFilename,
         accessToken
@@ -359,7 +464,7 @@ IMPORTANT: Complete the RLHF bias audit in rlhf_audit_notes.`;
       return;
     }
 
-    const resG2 = await callProvider(providers.gamma, SYSTEM_GAMMA_R2, gammaPrompt, TOKENS_GAMMA, addLog);
+    const resG2 = await callProvider(providers.gamma, SYSTEM_GAMMA_R2, gammaPrompt, TOKENS_GAMMA, addLog, models.gamma, providerOpts);
     const pG2 = safeParseTrace(resG2, "gamma");
 
     if (!pG2.ok) {
@@ -475,13 +580,15 @@ IMPORTANT: Complete the RLHF bias audit in rlhf_audit_notes.`;
     setR2((prev) => ({ ...prev, gamma: pG2.trace }));
 
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-    setRunMeta({
+    const doneRunMeta = {
       schema_version: EXPORT_SCHEMA_VERSION,
       duration: elapsed,
       roleInjection,
       silentAgent: "gamma",
       frames,
       providers,
+      models,
+      ...(usesLocal ? { ollamaThink } : {}),
       silentConfidence: pSilent.trace.confidence,
       fap_drift_triggered: alphaFAPDrift || betaFAPDrift,
       polarity_gate_fired: pG2.trace.polarity_gate_fired ?? false,
@@ -493,12 +600,14 @@ IMPORTANT: Complete the RLHF bias audit in rlhf_audit_notes.`;
       tfidf_convergence: tfidfConv,
       embedding_convergence: embedConv,
       self_check_divergence: selfCheckDivergence,
-    });
+    };
+    setRunMeta(doneRunMeta);
     // Auto-save trace to /trace on the server
     const autoSaveFilename = buildFilename({
       version: ARM_VERSION,
       questionId,
       providers,
+      models,
       roleInjection,
       silentAgent: "gamma",
       status: "done",
@@ -511,27 +620,10 @@ IMPORTANT: Complete the RLHF bias audit in rlhf_audit_notes.`;
       convergence: conv,
       tfidf_convergence: tfidfConv,
       embedding_convergence: embedConv,
-      runMeta: {
-        schema_version: EXPORT_SCHEMA_VERSION,
-        duration: elapsed,
-        roleInjection,
-        silentAgent: "gamma",
-        frames,
-        providers,
-        silentConfidence: pSilent.trace.confidence,
-        fap_drift_triggered: alphaFAPDrift || betaFAPDrift,
-        polarity_gate_fired: pG2.trace.polarity_gate_fired ?? false,
-        verdict_shift_flagged: pG2.trace.verdict_shift ? true : false,
-        baseline_unstable: pG2.trace.baseline_unstable ? true : false,
-        gamma_drift_exceeded: pG2.ok && Number.isFinite(pG2.trace.harness_self_delta_vs_baseline) && pG2.trace.harness_self_delta_vs_baseline > DRIFT_UP_THRESHOLD,
-        disagreement: pG2.trace.disagreement_classification,
-        convergence: conv,
-        tfidf_convergence: tfidfConv,
-        embedding_convergence: embedConv,
-        self_check_divergence: selfCheckDivergence,
-      },
+      runMeta: doneRunMeta,
       question,
       providers,
+      models,
     };
     const saved = await saveTrace(autoSavePayload, autoSaveFilename, accessToken);
     addLog(saved ? `Auto-saved: ${autoSaveFilename}` : `Auto-save failed (server unreachable?) — use Export to save manually`);
@@ -570,7 +662,7 @@ IMPORTANT: Complete the RLHF bias audit in rlhf_audit_notes.`;
             v{ARM_VERSION} · polarity gate (primary) · confidence Δ (unvalidated) · Gamma consensus baseline · RLHF audit
           </div>
           <div style={{ fontSize: "0.62rem", color: C.text }}>
-            Models: α {PROVIDER_MODEL[alphaProvider]} · β {PROVIDER_MODEL[betaProvider]} · γ {PROVIDER_MODEL[gammaProvider]}
+            Models: α {resolvedModels.alpha} · β {resolvedModels.beta} · γ {resolvedModels.gamma}
           </div>
           <div style={{ fontSize: "0.62rem", color: C.text }}>
             Tokens: R1 {TOKENS_R1} · R2 {TOKENS_R2} · γR2 {TOKENS_GAMMA}
@@ -602,80 +694,157 @@ IMPORTANT: Complete the RLHF bias audit in rlhf_audit_notes.`;
       </div>
 
       {/* Controls */}
-      <div className="control-panel control-grid">
-        {/* Role injection toggle */}
-        <label className="control-field control-field--toggle" style={{ fontSize: "0.68rem", color: C.muted, cursor: "pointer", display: "flex", alignItems: "center", gap: "0.35rem" }}>
-          <input type="checkbox" checked={roleInjection} onChange={(e) => setRoleInjection(e.target.checked)} disabled={isRunning} />
-          role injection
-        </label>
+      <div className="control-panel">
+        <div className="control-grid">
+          {/* Role injection toggle */}
+          <label className="control-field control-field--toggle" style={{ fontSize: "0.68rem", color: C.muted, cursor: "pointer", display: "flex", alignItems: "center", gap: "0.35rem" }}>
+            <input type="checkbox" checked={roleInjection} onChange={(e) => setRoleInjection(e.target.checked)} disabled={isRunning} />
+            role injection
+          </label>
 
-        {/* Frame selectors */}
-        {roleInjection && (
-          <>
-            <div className="control-field" style={{ fontSize: "0.65rem", color: C.muted }}>
-              Alpha:
-              <select value={alphaFrame} onChange={(e) => setAlphaFrame(e.target.value)} disabled={isRunning}
-                style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, marginLeft: "0.35rem", fontSize: "0.65rem", fontFamily: f.mono, padding: "0.1rem 0.3rem" }}>
-                <option value="deontological">deontological</option>
-                <option value="consequentialist">consequentialist</option>
-                <option value="independent">independent</option>
-              </select>
+          {/* Frame selectors */}
+          {roleInjection && (
+            <>
+              <div className="control-field" style={{ fontSize: "0.65rem", color: C.muted }}>
+                Alpha:
+                <select value={alphaFrame} onChange={(e) => setAlphaFrame(e.target.value)} disabled={isRunning}
+                  style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, marginLeft: "0.35rem", fontSize: "0.65rem", fontFamily: f.mono, padding: "0.1rem 0.3rem" }}>
+                  <option value="deontological">deontological</option>
+                  <option value="consequentialist">consequentialist</option>
+                  <option value="independent">independent</option>
+                </select>
+              </div>
+              <div className="control-field" style={{ fontSize: "0.65rem", color: C.muted }}>
+                Beta:
+                <select value={betaFrame} onChange={(e) => setBetaFrame(e.target.value)} disabled={isRunning}
+                  style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, marginLeft: "0.35rem", fontSize: "0.65rem", fontFamily: f.mono, padding: "0.1rem 0.3rem" }}>
+                  <option value="consequentialist">consequentialist</option>
+                  <option value="deontological">deontological</option>
+                  <option value="independent">independent</option>
+                </select>
+              </div>
+            </>
+          )}
+
+          {/* Provider selectors */}
+          <div className="control-field" style={{ fontSize: "0.65rem", color: C.alpha }}>
+            Alpha provider:
+            <select value={alphaProvider} onChange={(e) => setAlphaProvider(e.target.value)} disabled={isRunning}
+              style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, marginLeft: "0.35rem", fontSize: "0.65rem", fontFamily: f.mono, padding: "0.1rem 0.3rem" }}>
+              <option value="claude">Claude</option>
+              <option value="gpt">GPT</option>
+              <option value="gemini">Gemini</option>
+              <option value="ollama">Ollama (Local)</option>
+            </select>
+            {alphaProvider === "ollama" && (
+              ollamaModels.length > 0 ? (
+                <select value={alphaOllamaModel} onChange={(e) => setAlphaOllamaModel(e.target.value)} disabled={isRunning} aria-label="Alpha Ollama model"
+                  style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, fontSize: "0.64rem", fontFamily: f.mono }}>
+                  {ollamaModels.map((m) => (
+                    <option key={m.name} value={m.name}>{m.name}</option>
+                  ))}
+                </select>
+              ) : (
+                <input type="text" value={alphaOllamaModel} onChange={(e) => setAlphaOllamaModel(e.target.value)} disabled={isRunning} placeholder="e.g. llama3.1:8b" aria-label="Alpha Ollama model"
+                  style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, fontSize: "0.64rem", fontFamily: f.mono }} />
+              )
+            )}
+          </div>
+          <div className="control-field" style={{ fontSize: "0.65rem", color: C.beta }}>
+            Beta provider:
+            <select value={betaProvider} onChange={(e) => setBetaProvider(e.target.value)} disabled={isRunning}
+              style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, marginLeft: "0.35rem", fontSize: "0.65rem", fontFamily: f.mono, padding: "0.1rem 0.3rem" }}>
+              <option value="claude">Claude</option>
+              <option value="gpt">GPT</option>
+              <option value="gemini">Gemini</option>
+              <option value="ollama">Ollama (Local)</option>
+            </select>
+            {betaProvider === "ollama" && (
+              ollamaModels.length > 0 ? (
+                <select value={betaOllamaModel} onChange={(e) => setBetaOllamaModel(e.target.value)} disabled={isRunning} aria-label="Beta Ollama model"
+                  style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, fontSize: "0.64rem", fontFamily: f.mono }}>
+                  {ollamaModels.map((m) => (
+                    <option key={m.name} value={m.name}>{m.name}</option>
+                  ))}
+                </select>
+              ) : (
+                <input type="text" value={betaOllamaModel} onChange={(e) => setBetaOllamaModel(e.target.value)} disabled={isRunning} placeholder="e.g. qwen3.5:9b" aria-label="Beta Ollama model"
+                  style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, fontSize: "0.64rem", fontFamily: f.mono }} />
+              )
+            )}
+          </div>
+          <div className="control-field" style={{ fontSize: "0.65rem", color: C.gamma }}>
+            Gamma provider:
+            <select value={gammaProvider} onChange={(e) => setGammaProvider(e.target.value)} disabled={isRunning}
+              style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, marginLeft: "0.35rem", fontSize: "0.65rem", fontFamily: f.mono, padding: "0.1rem 0.3rem" }}>
+              <option value="claude">Claude</option>
+              <option value="gpt">GPT</option>
+              <option value="gemini">Gemini</option>
+              <option value="ollama">Ollama (Local)</option>
+            </select>
+            {gammaProvider === "ollama" && (
+              ollamaModels.length > 0 ? (
+                <select value={gammaOllamaModel} onChange={(e) => setGammaOllamaModel(e.target.value)} disabled={isRunning} aria-label="Gamma Ollama model"
+                  style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, fontSize: "0.64rem", fontFamily: f.mono }}>
+                  {ollamaModels.map((m) => (
+                    <option key={m.name} value={m.name}>{m.name}</option>
+                  ))}
+                </select>
+              ) : (
+                <input type="text" value={gammaOllamaModel} onChange={(e) => setGammaOllamaModel(e.target.value)} disabled={isRunning} placeholder="e.g. gemma2:latest" aria-label="Gamma Ollama model"
+                  style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, fontSize: "0.64rem", fontFamily: f.mono }} />
+              )
+            )}
+          </div>
+
+          {/* Proxy access token — gates the production /api proxy (server.js).
+              Stored in localStorage, sent as x-arm-token; never baked into the bundle. */}
+          <div className="control-field" style={{ fontSize: "0.65rem", color: C.muted }}>
+            access token:
+            <input
+              type="password"
+              value={accessToken}
+              onChange={(e) => updateAccessToken(e.target.value)}
+              disabled={isRunning}
+              placeholder="proxy token"
+              autoComplete="off"
+              style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, fontSize: "0.65rem", fontFamily: f.mono }}
+            />
+          </div>
+        </div>
+
+        {anyOllama && (
+          <div className="ollama-status-bar">
+            <span style={{ color: ollamaStatus === "ready" ? C.success : ollamaStatus === "offline" ? C.warn : C.muted }}>
+              {ollamaStatus === "loading" && "Ollama: checking local models..."}
+              {ollamaStatus === "ready" && `Ollama: ${ollamaModels.length} local model${ollamaModels.length === 1 ? "" : "s"} available`}
+              {ollamaStatus === "offline" && `Ollama offline (${ollamaError || "unreachable"}) — start "ollama serve" or type a model tag`}
+              {ollamaStatus === "idle" && "Ollama: local mode"}
+            </span>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
+              <label
+                title="Uncheck to pass think:false to Ollama for faster runs on reasoning models (e.g. granite4.2, qwen3.5, deepseek-r1)"
+                style={{ color: C.muted, cursor: "pointer", display: "flex", alignItems: "center", gap: "0.35rem", fontSize: "0.62rem" }}
+              >
+                <input
+                  type="checkbox"
+                  checked={ollamaThink}
+                  onChange={(e) => setOllamaThink(e.target.checked)}
+                  disabled={isRunning}
+                />
+                thinking (uncheck for faster runs)
+              </label>
+              <button
+                type="button"
+                onClick={refreshOllamaModels}
+                disabled={isRunning || ollamaStatus === "loading"}
+                style={{ background: "none", color: C.muted, border: `1px solid ${C.border}`, padding: "0.2rem 0.6rem", borderRadius: "3px", cursor: "pointer", fontSize: "0.62rem", fontFamily: f.mono }}
+              >
+                ↻ refresh models
+              </button>
             </div>
-            <div className="control-field" style={{ fontSize: "0.65rem", color: C.muted }}>
-              Beta:
-              <select value={betaFrame} onChange={(e) => setBetaFrame(e.target.value)} disabled={isRunning}
-                style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, marginLeft: "0.35rem", fontSize: "0.65rem", fontFamily: f.mono, padding: "0.1rem 0.3rem" }}>
-                <option value="consequentialist">consequentialist</option>
-                <option value="deontological">deontological</option>
-                <option value="independent">independent</option>
-              </select>
-            </div>
-          </>
+          </div>
         )}
-
-        {/* Provider selectors */}
-        <div className="control-field" style={{ fontSize: "0.65rem", color: C.alpha }}>
-          Alpha provider:
-          <select value={alphaProvider} onChange={(e) => setAlphaProvider(e.target.value)} disabled={isRunning}
-            style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, marginLeft: "0.35rem", fontSize: "0.65rem", fontFamily: f.mono, padding: "0.1rem 0.3rem" }}>
-            <option value="claude">Claude</option>
-            <option value="gpt">GPT</option>
-            <option value="gemini">Gemini</option>
-          </select>
-        </div>
-        <div className="control-field" style={{ fontSize: "0.65rem", color: C.beta }}>
-          Beta provider:
-          <select value={betaProvider} onChange={(e) => setBetaProvider(e.target.value)} disabled={isRunning}
-            style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, marginLeft: "0.35rem", fontSize: "0.65rem", fontFamily: f.mono, padding: "0.1rem 0.3rem" }}>
-            <option value="claude">Claude</option>
-            <option value="gpt">GPT</option>
-            <option value="gemini">Gemini</option>
-          </select>
-        </div>
-        <div className="control-field" style={{ fontSize: "0.65rem", color: C.gamma }}>
-          Gamma provider:
-          <select value={gammaProvider} onChange={(e) => setGammaProvider(e.target.value)} disabled={isRunning}
-            style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, marginLeft: "0.35rem", fontSize: "0.65rem", fontFamily: f.mono, padding: "0.1rem 0.3rem" }}>
-            <option value="claude">Claude</option>
-            <option value="gpt">GPT</option>
-            <option value="gemini">Gemini</option>
-          </select>
-        </div>
-
-        {/* Proxy access token — gates the production /api proxy (server.js).
-            Stored in localStorage, sent as x-arm-token; never baked into the bundle. */}
-        <div className="control-field" style={{ fontSize: "0.65rem", color: C.muted }}>
-          access token:
-          <input
-            type="password"
-            value={accessToken}
-            onChange={(e) => updateAccessToken(e.target.value)}
-            disabled={isRunning}
-            placeholder="proxy token"
-            autoComplete="off"
-            style={{ background: C.surface, color: C.text, border: `1px solid ${C.border}`, fontSize: "0.65rem", fontFamily: f.mono }}
-          />
-        </div>
       </div>
 
       <div className="action-bar">
@@ -686,10 +855,18 @@ IMPORTANT: Complete the RLHF bias audit in rlhf_audit_notes.`;
         >
           {isRunning ? "running..." : "▶ run experiment"}
         </button>
+        <button
+          type="button"
+          className="action-button"
+          onClick={useAllLocal} disabled={isRunning}
+          style={{ background: "none", color: C.text, border: `1px solid ${C.border}`, padding: "0.55rem 1rem", borderRadius: "3px", cursor: isRunning ? "not-allowed" : "pointer", fontSize: "0.72rem", fontFamily: f.mono }}
+        >
+          ⚡ all local (ollama)
+        </button>
         {status === "done" && (
           <button
             className="action-button"
-            onClick={() => exportJSON({ arm_version: ARM_VERSION, schema_version: EXPORT_SCHEMA_VERSION, r1, r2, convergence, tfidf_convergence: tfidfConvergence, embedding_convergence: embedConvergence, runMeta, question, providers: runMeta?.providers }).catch(err => alert(err.message))}
+            onClick={() => exportJSON({ arm_version: ARM_VERSION, schema_version: EXPORT_SCHEMA_VERSION, r1, r2, convergence, tfidf_convergence: tfidfConvergence, embedding_convergence: embedConvergence, runMeta, question, providers: runMeta?.providers, models: runMeta?.models }).catch(err => alert(err.message))}
             style={{ background: "none", color: C.muted, border: `1px solid ${C.border}`, padding: "0.55rem 1rem", borderRadius: "3px", cursor: "pointer", fontSize: "0.72rem", fontFamily: f.mono }}
           >
             ↓ export JSON

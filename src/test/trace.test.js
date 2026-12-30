@@ -48,6 +48,15 @@ describe('safeParseTrace — parsing & normalization', () => {
     expect(ok).toBe(true);
     expect(trace.confidence).toBe(0.72);
   });
+
+  it('strips leading <think>...</think> blocks from local reasoning models', () => {
+    const withThink = '<think>Let me weigh both sides carefully...</think>\n```json\n' + validAgent() + '\n```';
+    const { ok, trace } = safeParseTrace(raw(withThink, { provider: 'ollama', model: 'deepseek-r1:8b' }), 'alpha');
+    expect(ok).toBe(true);
+    expect(trace.confidence).toBe(0.72);
+    expect(trace._meta.provider).toBe('ollama');
+    expect(trace._meta.model).toBe('deepseek-r1:8b');
+  });
 });
 
 describe('safeParseTrace — schema validation (B3)', () => {

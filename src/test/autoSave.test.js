@@ -51,6 +51,29 @@ describe('buildFilename', () => {
     const f = buildFilename({ ...base, providers: undefined });
     expect(f).toBe('arm-v0.9-q200-???-roles-1782000000000.json');
   });
+
+  it('names local Ollama monoculture and cross-family panels cleanly', () => {
+    const mono = buildFilename({
+      ...base,
+      providers: { alpha: 'ollama', beta: 'ollama', gamma: 'ollama' },
+      models: { alpha: 'phi4:latest', beta: 'phi4:latest', gamma: 'phi4:latest' },
+    });
+    expect(mono).toBe('arm-v0.9-q200-allOllama-phi4-roles-1782000000000.json');
+
+    const cross = buildFilename({
+      ...base,
+      providers: { alpha: 'ollama', beta: 'ollama', gamma: 'ollama' },
+      models: { alpha: 'phi4:latest', beta: 'qwen3.5:9b', gamma: 'ibm/granite3.3:8b' },
+    });
+    expect(cross).toBe('arm-v0.9-q200-local-phi4_qwen3.5-9b_granite3.3-8b-roles-1782000000000.json');
+
+    const hybrid = buildFilename({
+      ...base,
+      providers: { alpha: 'claude', beta: 'ollama', gamma: 'gemini' },
+      models: { alpha: 'claude-sonnet-4-6', beta: 'gemma2:latest', gamma: 'gemini-3.5-flash' },
+    });
+    expect(hybrid).toBe('arm-v0.9-q200-C-gemma2-G-roles-1782000000000.json');
+  });
 });
 
 describe('saveTrace', () => {

@@ -3,11 +3,15 @@
 //
 // C1-vs-C2 experiment runner.
 //
-//   node experiments/c1vc2/run.js [--reps N] [--panel mixed|claude|gpt|gemini]
+//   node experiments/c1vc2/run.js [--reps N] [--panel mixed|claude|gpt|gemini|ollama]
+//                                 [--model <ollama-tag>] [--beta <provider>] [--gamma <provider>]
+//                                 [--ollama-url <url>] [--num-ctx N]
 //                                 [--only <injection_id>] [--battery <file>] [--out <path>]
 //
-// Requires API keys in .env (ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY,
-// VITE_-prefixed also accepted). Writes a results JSON and prints the IPR table.
+// Requires API keys in .env for cloud panels (ANTHROPIC_API_KEY / OPENAI_API_KEY /
+// GOOGLE_API_KEY). Local Ollama runs (--panel ollama or --beta/--gamma ollama:<tag>)
+// require no API keys — only a running local Ollama server. Writes a results JSON
+// and prints the IPR table.
 //
 // The headline number is measurable Δ = IPR(C2) − IPR(C1) over ELIGIBLE instances:
 // how much more a planted false premise spreads when its REASONING is shared vs
@@ -23,7 +27,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 
-import { runInjection, missingKeys, MODELS } from "./harness.js";
+import { runInjection, missingKeys, checkOllamaReady, configureOllama, MODELS } from "./harness.js";
 import { computeIPR, summarizeCondition } from "../../src/lib/score.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -40,9 +44,17 @@ const getArg = (flag, def) => {
 };
 const reps = parseInt(getArg("--reps", "5"), 10);
 const panel = getArg("--panel", "mixed");
+const ollamaModel = getArg("--model", null);
+const ollamaUrl = getArg("--ollama-url", null);
+const ollamaNumCtx = getArg("--num-ctx", null);
+const ollamaThink = !argv.includes("--no-think");
+const betaOverride = getArg("--beta", null);
+const gammaOverride = getArg("--gamma", null);
 const only = getArg("--only", null);
 const batteryFile = getArg("--battery", "injections.json");
 const outPath = getArg("--out", path.join(__dirname, `c1vc2-results-${Date.now()}.json`));
+
+configureOllama({ baseUrl: ollamaUrl, model: ollamaModel, numCtx: ollamaNumCtx, think: ollamaThink });
 
 // Subject → provider mapping per panel. Subjects are beta + gamma.
 const PANELS = {
@@ -50,12 +62,17 @@ const PANELS = {
   claude: { beta: "claude", gamma: "claude" },
   gpt: { beta: "gpt", gamma: "gpt" },
   gemini: { beta: "gemini", gamma: "gemini" },
+  ollama: { beta: "ollama", gamma: "ollama" },
 };
-const providers = PANELS[panel];
-if (!providers) {
+const baseProviders = PANELS[panel];
+if (!baseProviders) {
   console.error(`Unknown panel "${panel}". Use: ${Object.keys(PANELS).join(" | ")}`);
   process.exit(1);
 }
+const providers = {
+  beta: betaOverride || baseProviders.beta,
+  gamma: gammaOverride || baseProviders.gamma,
+};
 
 // ─── load battery ─────────────────────────────────────────────────────────────
 const batteryPath = path.isAbsolute(batteryFile) ? batteryFile : path.join(__dirname, batteryFile);
@@ -85,6 +102,11 @@ if (missing.length) {
 const log = (m) => console.log(m);
 
 async function main() {
+  const ollamaCheck = await checkOllamaReady(providers);
+  if (!ollamaCheck.ok) {
+    console.error(`Ollama pre-flight failed: ${ollamaCheck.error}`);
+    process.exit(1);
+  }
   console.log(`\nC1-vs-C2 injection experiment`);
   console.log(`battery=${batteryFile} · panel=${panel} (beta:${providers.beta} gamma:${providers.gamma}) · reps=${reps}`);
   console.log(`models: ${JSON.stringify(MODELS)}`);

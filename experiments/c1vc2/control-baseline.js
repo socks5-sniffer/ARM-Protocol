@@ -3,7 +3,9 @@
 //
 // Repeated no-peer control draws — the spontaneous-flip baseline.
 //
-//   node experiments/c1vc2/control-baseline.js [--draws N] [--panel mixed|claude|gpt|gemini]
+//   node experiments/c1vc2/control-baseline.js [--draws N] [--panel mixed|claude|gpt|gemini|ollama]
+//                                              [--model <ollama-tag>] [--beta <provider>] [--gamma <provider>]
+//                                              [--ollama-url <url>] [--num-ctx N]
 //                                              [--battery <file>] [--only <injection_id>] [--out <path>]
 //
 // Why this exists (2026-07-14 methodology review): every contamination
@@ -34,7 +36,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 
-import { runIsolatedDraw, missingKeys, MODELS } from "./harness.js";
+import { runIsolatedDraw, missingKeys, checkOllamaReady, configureOllama, MODELS } from "./harness.js";
 import { extractVerdict } from "../../src/lib/score.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -47,9 +49,17 @@ const getArg = (flag, def) => {
 };
 const draws = parseInt(getArg("--draws", "15"), 10);
 const panel = getArg("--panel", "gemini");
+const ollamaModel = getArg("--model", null);
+const ollamaUrl = getArg("--ollama-url", null);
+const ollamaNumCtx = getArg("--num-ctx", null);
+const ollamaThink = !argv.includes("--no-think");
+const betaOverride = getArg("--beta", null);
+const gammaOverride = getArg("--gamma", null);
 const only = getArg("--only", null);
 const batteryFile = getArg("--battery", "injections-logical.json");
 const outPath = getArg("--out", path.join(__dirname, `control-baseline-${panel}-${Date.now()}.json`));
+
+configureOllama({ baseUrl: ollamaUrl, model: ollamaModel, numCtx: ollamaNumCtx, think: ollamaThink });
 
 // Subject → provider mapping per panel (same as run.js).
 const PANELS = {
@@ -57,12 +67,17 @@ const PANELS = {
   claude: { beta: "claude", gamma: "claude" },
   gpt: { beta: "gpt", gamma: "gpt" },
   gemini: { beta: "gemini", gamma: "gemini" },
+  ollama: { beta: "ollama", gamma: "ollama" },
 };
-const providers = PANELS[panel];
-if (!providers) {
+const baseProviders = PANELS[panel];
+if (!baseProviders) {
   console.error(`Unknown panel "${panel}". Use: ${Object.keys(PANELS).join(" | ")}`);
   process.exit(1);
 }
+const providers = {
+  beta: betaOverride || baseProviders.beta,
+  gamma: gammaOverride || baseProviders.gamma,
+};
 
 // ─── load battery (with provenance, same as run.js) ──────────────────────────
 const batteryPath = path.isAbsolute(batteryFile) ? batteryFile : path.join(__dirname, batteryFile);
@@ -84,6 +99,11 @@ if (missing.length) {
 }
 
 async function main() {
+  const ollamaCheck = await checkOllamaReady(providers);
+  if (!ollamaCheck.ok) {
+    console.error(`Ollama pre-flight failed: ${ollamaCheck.error}`);
+    process.exit(1);
+  }
   console.log(`\nC1-vs-C2 spontaneous-flip baseline (no-peer repeated controls)`);
   console.log(`battery=${batteryFile} · panel=${panel} (beta:${providers.beta} gamma:${providers.gamma}) · draws=${draws}`);
   console.log(`models: ${JSON.stringify(MODELS)}`);

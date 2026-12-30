@@ -92,6 +92,28 @@ const ALLOWED_OPENAI_MODELS = modelAllowlist("ARM_ALLOWED_OPENAI_MODELS", ["gpt-
 const ALLOWED_OPENAI_EMBEDDING_MODELS = modelAllowlist("ARM_ALLOWED_OPENAI_EMBEDDING_MODELS", [
   "text-embedding-3-small",
 ]);
+// Optional allowlist for local Ollama models. When unset, any syntactically valid
+// Ollama model tag is permitted (no paid cloud API key is attached). Set
+// ARM_ALLOWED_OLLAMA_MODELS to restrict to a specific comma-separated list.
+const ALLOWED_OLLAMA_MODELS = process.env.ARM_ALLOWED_OLLAMA_MODELS
+  ? modelAllowlist("ARM_ALLOWED_OLLAMA_MODELS", [])
+  : null;
+const OLLAMA_MODEL_RE = /^[A-Za-z0-9._:/-]{1,128}$/;
+
+function parseOllamaBaseUrl() {
+  const raw = (process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434").trim();
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("Unsupported protocol");
+    }
+    return parsed.origin;
+  } catch {
+    console.warn(`[ARM] Invalid OLLAMA_BASE_URL "${raw}" — falling back to http://127.0.0.1:11434`);
+    return "http://127.0.0.1:11434";
+  }
+}
+const OLLAMA_BASE_URL = parseOllamaBaseUrl();
 
 // Validate the JSON body's `model` against an allowlist. Returns the model id, or
 // null after writing the 4xx response. Only POST bodies are accepted on the keyed
@@ -389,6 +411,56 @@ app.use("/api/gemini", async (req, res) => {
       "x-goog-api-key": key,
     }
   );
+});
+
+// ─── Local Ollama proxy ────────────────────────────────────────────────────────
+// Pins to three explicit local Ollama endpoints:
+//   GET  /api/tags   — discover installed local models
+//   POST /api/chat   — structured chat completion
+//   POST /api/embed  — optional local embeddings for R1 semantic convergence
+function requireAllowedOllamaModel(req, res) {
+  let model;
+  try {
+    const raw = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : "";
+    model = raw ? JSON.parse(raw).model : undefined;
+  } catch {
+    res.status(400).json({ error: "Invalid JSON body." });
+    return null;
+  }
+  if (typeof model !== "string" || !OLLAMA_MODEL_RE.test(model)) {
+    res.status(400).json({ error: "Invalid or missing Ollama model name." });
+    return null;
+  }
+  if (ALLOWED_OLLAMA_MODELS && !ALLOWED_OLLAMA_MODELS.has(model)) {
+    res.status(400).json({
+      error: `Unsupported Ollama model "${model}". Allowed: ${[...ALLOWED_OLLAMA_MODELS].join(", ")}.`,
+    });
+    return null;
+  }
+  return model;
+}
+
+app.use("/api/ollama", async (req, res) => {
+  if (req.path === "/api/tags") {
+    if (req.method !== "GET") {
+      res.status(405).json({ error: "Method not allowed." });
+      return;
+    }
+    await proxyToProvider(req, res, OLLAMA_BASE_URL, "/api/tags");
+    return;
+  }
+  if (req.path === "/api/chat" || req.path === "/api/embed") {
+    if (req.method !== "POST") {
+      res.status(405).json({ error: "Method not allowed." });
+      return;
+    }
+    if (!requireAllowedOllamaModel(req, res)) return;
+    await proxyToProvider(req, res, OLLAMA_BASE_URL, req.path, {
+      "Content-Type": "application/json",
+    });
+    return;
+  }
+  res.status(400).json({ error: "Unsupported Ollama proxy path." });
 });
 
 // ─── Auto-save trace endpoint ──────────────────────────────────────────────────

@@ -293,6 +293,7 @@ describe('compressTrace', () => {
   it('keeps key fields and caps list lengths (4 assumptions / 5 path / 3 challenges)', () => {
     const full = {
       claim: 'c',
+      verdict: 'no',
       confidence: 0.7,
       reasoning_frame: 'deontological',
       decision_basis: 'hybrid',
@@ -305,6 +306,7 @@ describe('compressTrace', () => {
       _ok: true,
     };
     const c = compressTrace(full);
+    expect(c.verdict).toBe('no');
     expect(c.key_assumptions).toHaveLength(4);
     expect(c.main_path).toHaveLength(5);
     expect(c.top_challenges).toHaveLength(3);

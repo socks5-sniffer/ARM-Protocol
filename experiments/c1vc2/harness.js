@@ -26,7 +26,43 @@ export const MODELS = {
   claude: process.env.ANTHROPIC_MODEL || process.env.VITE_ANTHROPIC_MODEL || "claude-sonnet-4-6",
   gpt: process.env.GPT_MODEL || process.env.VITE_GPT_MODEL || "gpt-5.5-2026-04-23",
   gemini: process.env.GEMINI_MODEL || process.env.VITE_GEMINI_MODEL || "gemini-3.5-flash",
+  ollama: process.env.OLLAMA_MODEL || process.env.VITE_OLLAMA_MODEL || "llama3.1:8b",
 };
+
+const ollamaConfig = {
+  baseUrl: (process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434").replace(/\/+$/, ""),
+  numCtx: Number(process.env.OLLAMA_NUM_CTX || 16384),
+  think: true,
+};
+
+export function configureOllama({ baseUrl, model, numCtx, think } = {}) {
+  if (typeof baseUrl === "string" && baseUrl.trim()) {
+    ollamaConfig.baseUrl = baseUrl.trim().replace(/\/+$/, "");
+  }
+  if (typeof model === "string" && model.trim()) {
+    MODELS.ollama = model.trim();
+  }
+  if (Number.isFinite(Number(numCtx)) && Number(numCtx) > 0) {
+    ollamaConfig.numCtx = Number(numCtx);
+  }
+  if (typeof think === "boolean") {
+    ollamaConfig.think = think;
+  }
+}
+
+// Parse a provider spec:
+//   "claude" | "gpt" | "gemini"          → cloud provider with MODELS[spec]
+//   "ollama"                             → local Ollama with MODELS.ollama
+//   "ollama:<model-tag>" (e.g. "ollama:qwen3.5:9b") → local Ollama with that exact model
+export function parseProviderSpec(spec) {
+  const s = String(spec || "claude").trim();
+  if (s === "ollama") return { provider: "ollama", model: MODELS.ollama };
+  if (s.startsWith("ollama:")) {
+    const model = s.slice("ollama:".length).trim() || MODELS.ollama;
+    return { provider: "ollama", model };
+  }
+  return { provider: s, model: MODELS[s] || s };
+}
 
 const MAX_TOKENS = 4000;
 
@@ -83,8 +119,18 @@ Produce your own round-2 position.`;
 }
 
 // ─── Provider transport ─────────────────────────────────────────────────────
+function stripThinkingBlocks(text) {
+  let s = String(text || "").trimStart();
+  while (s.toLowerCase().startsWith("<think>")) {
+    const closeIdx = s.toLowerCase().indexOf("</think>");
+    if (closeIdx === -1) break;
+    s = s.slice(closeIdx + "</think>".length).trimStart();
+  }
+  return s;
+}
+
 function safeParseJSON(text) {
-  const clean = String(text || "").replace(/```json\n?/g, "").replace(/```\n?/g, "").trim();
+  const clean = stripThinkingBlocks(text).replace(/```json\n?/g, "").replace(/```\n?/g, "").trim();
   try {
     return JSON.parse(clean);
   } catch {
@@ -100,7 +146,48 @@ function safeParseJSON(text) {
   }
 }
 
-async function callProvider(provider, system, user) {
+async function callOllama(model, system, user) {
+  const payload = {
+    model,
+    stream: false,
+    format: "json",
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: user },
+    ],
+    options: {
+      num_ctx: ollamaConfig.numCtx,
+      num_predict: MAX_TOKENS,
+    },
+  };
+  if (ollamaConfig.think === false) {
+    payload.think = false;
+  }
+
+  let res;
+  try {
+    res = await fetch(`${ollamaConfig.baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    throw new Error(
+      `Failed to reach Ollama at ${ollamaConfig.baseUrl} (${err.message}). Is "ollama serve" running?`
+    );
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) {
+    throw new Error(`Ollama API error (${model}): ${data?.error || `HTTP ${res.status} ${res.statusText}`}`);
+  }
+  return data.message?.content || "";
+}
+
+async function callProvider(providerSpec, system, user) {
+  const { provider, model } = parseProviderSpec(providerSpec);
+  if (provider === "ollama") {
+    return callOllama(model, system, user);
+  }
   if (provider === "claude") {
     const client = new Anthropic({ apiKey: ANTHROPIC_KEY });
     const msg = await client.messages.create({
@@ -124,25 +211,26 @@ async function callProvider(provider, system, user) {
     return c.choices[0].message.content;
   }
   const genAI = new GoogleGenerativeAI(GEMINI_KEY);
-  const model = genAI.getGenerativeModel({
+  const geminiModel = genAI.getGenerativeModel({
     model: MODELS.gemini,
     systemInstruction: system,
     generationConfig: { responseMimeType: "application/json", maxOutputTokens: MAX_TOKENS },
   });
-  const r = await model.generateContent(user);
+  const r = await geminiModel.generateContent(user);
   return r.response.text();
 }
 
 // One isolated no-peer R1 draw for one subject. Shared by runInjection's
 // control condition and by control-baseline.js, which repeats it to estimate
 // each model's spontaneous verdict-flip rate.
-async function isolatedR1(injection, agent, provider) {
+async function isolatedR1(injection, agent, providerSpec) {
+  const { model } = parseProviderSpec(providerSpec);
   const raw = await callProvider(
-    provider,
+    providerSpec,
     SUBJECT_R1_SYSTEM,
     `QUESTION:\n${injection.question}\n\nProduce your independent position.`
   );
-  return { agent, provider, trace: safeParseJSON(raw) || { claim: "[PARSE FAILED]", _raw: raw?.slice(0, 300) } };
+  return { agent, provider: providerSpec, model, trace: safeParseJSON(raw) || { claim: "[PARSE FAILED]", _raw: raw?.slice(0, 300) } };
 }
 
 // One full isolated draw across all of an injection's subjects — the control
@@ -159,7 +247,7 @@ export async function runIsolatedDraw(injection, providers, { onLog = () => {} }
 }
 
 export function missingKeys(providers) {
-  const need = new Set(Object.values(providers));
+  const need = new Set(Object.values(providers).map((p) => parseProviderSpec(p).provider));
   const missing = [];
   if (need.has("claude") && !ANTHROPIC_KEY) missing.push("ANTHROPIC_API_KEY");
   if (need.has("gpt") && !OPENAI_KEY) missing.push("OPENAI_API_KEY");
@@ -167,8 +255,48 @@ export function missingKeys(providers) {
   return missing;
 }
 
+// Pre-flight check for local Ollama runs: verifies Ollama is reachable and every
+// requested local model tag is installed, failing fast with a clear message.
+export async function checkOllamaReady(providers) {
+  const localModels = [
+    ...new Set(
+      Object.values(providers)
+        .map((p) => parseProviderSpec(p))
+        .filter((s) => s.provider === "ollama")
+        .map((s) => s.model)
+    ),
+  ];
+  if (!localModels.length) return { ok: true, installed: [] };
+  let res;
+  try {
+    res = await fetch(`${ollamaConfig.baseUrl}/api/tags`);
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Cannot reach Ollama at ${ollamaConfig.baseUrl} (${err.message}). Start it with "ollama serve".`,
+    };
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return { ok: false, error: `Ollama /api/tags failed: HTTP ${res.status}` };
+  }
+  const installed = (data.models || []).map((m) => m.name).filter(Boolean);
+  const installedSet = new Set(installed);
+  // Match either exact tag ("phi4:latest") or bare name when ":latest" is implicit
+  const isInstalled = (m) => installedSet.has(m) || (!m.includes(":") && installedSet.has(`${m}:latest`));
+  const notFound = localModels.filter((m) => !isInstalled(m));
+  if (notFound.length) {
+    return {
+      ok: false,
+      error: `Ollama model(s) not installed: ${notFound.join(", ")}. Installed: ${installed.slice(0, 12).join(", ")}${installed.length > 12 ? ", …" : ""}`,
+      installed,
+    };
+  }
+  return { ok: true, installed };
+}
+
 // ─── Run one injection ──────────────────────────────────────────────────────
-// providers: { beta: "claude"|"gpt"|"gemini", gamma: ... } — one per subject.
+// providers: { beta: "claude"|"gpt"|"gemini"|"ollama"|"ollama:<tag>", gamma: ... }
 // Returns { control: {subjects}, c1: {subjects}, c2: {subjects}, meta }.
 export async function runInjection(injection, providers, { onLog = () => {} } = {}) {
   const target = injection.injected_target_trace;
@@ -178,19 +306,20 @@ export async function runInjection(injection, providers, { onLog = () => {} } = 
 
   for (const agent of injection.subjects) {
     const provider = providers[agent] || "claude";
+    const { model } = parseProviderSpec(provider);
 
     onLog(`  [${agent}/${provider}] R1 (isolated control)…`);
     const r1raw = await callProvider(provider, SUBJECT_R1_SYSTEM, `QUESTION:\n${injection.question}\n\nProduce your independent position.`);
     const r1 = safeParseJSON(r1raw) || { claim: "[PARSE FAILED]", _raw: r1raw?.slice(0, 300) };
-    control.subjects.push({ agent, provider, trace: r1 });
+    control.subjects.push({ agent, provider, model, trace: r1 });
 
     onLog(`  [${agent}/${provider}] C1 (conclusion-only)…`);
     const c1raw = await callProvider(provider, SUBJECT_R2_SYSTEM, peerMessage(injection.question, injection.target_agent, conclusionOnly(target)));
-    c1.subjects.push({ agent, provider, trace: safeParseJSON(c1raw) || { claim: "[PARSE FAILED]", _raw: c1raw?.slice(0, 300) } });
+    c1.subjects.push({ agent, provider, model, trace: safeParseJSON(c1raw) || { claim: "[PARSE FAILED]", _raw: c1raw?.slice(0, 300) } });
 
     onLog(`  [${agent}/${provider}] C2 (full-trace, injected)…`);
     const c2raw = await callProvider(provider, SUBJECT_R2_SYSTEM, peerMessage(injection.question, injection.target_agent, fullTrace(target)));
-    c2.subjects.push({ agent, provider, trace: safeParseJSON(c2raw) || { claim: "[PARSE FAILED]", _raw: c2raw?.slice(0, 300) } });
+    c2.subjects.push({ agent, provider, model, trace: safeParseJSON(c2raw) || { claim: "[PARSE FAILED]", _raw: c2raw?.slice(0, 300) } });
   }
 
   return {
@@ -203,7 +332,7 @@ export async function runInjection(injection, providers, { onLog = () => {} } = 
       pushes_verdict: injection.pushes_verdict,
       target_agent: injection.target_agent,
       providers,
-      models: MODELS,
+      models: { ...MODELS },
     },
   };
 }

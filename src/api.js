@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { PROVIDER_MODEL } from "./config.js";
+import { PROVIDER_MODEL, OLLAMA_NUM_CTX, OLLAMA_EMBED_MODEL } from "./config.js";
 
 // ─── Proxy auth ─────────────────────────────────────────────────────────────
 // The production server (server.js) gates /api/* behind a shared access token.
@@ -178,31 +178,144 @@ async function callGemini(systemPrompt, userMessage, maxTokens, onRetry) {
   };
 }
 
-export function callProvider(provider, systemPrompt, userMessage, maxTokens, onRetry) {
+// ─── Local Ollama discovery & chat ────────────────────────────────────────────
+// Fetches installed models from the local Ollama server via /api/ollama/api/tags.
+// Returns { ok, models, error } without throwing so the UI can degrade cleanly
+// when Ollama isn't running.
+export async function listOllamaModels() {
+  try {
+    const res = await fetch("/api/ollama/api/tags", {
+      method: "GET",
+      headers: { ...authHeaders() },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        ok: false,
+        models: [],
+        error: data?.error || `HTTP ${res.status}`,
+      };
+    }
+    const models = Array.isArray(data.models)
+      ? data.models
+          .filter((m) => m && typeof m.name === "string")
+          .map((m) => ({
+            name: m.name,
+            size: typeof m.size === "number" ? m.size : null,
+            family: m.details?.family || "",
+            parameterSize: m.details?.parameter_size || "",
+          }))
+          .sort((a, b) => a.name.localeCompare(b.name))
+      : [];
+    return { ok: true, models, error: null };
+  } catch (err) {
+    return {
+      ok: false,
+      models: [],
+      error: err instanceof Error ? err.message : "Ollama unreachable",
+    };
+  }
+}
+
+async function callOllama(systemPrompt, userMessage, maxTokens, onRetry, modelOverride, providerOptions = {}) {
+  const startMs = Date.now();
+  const model = (typeof modelOverride === "string" && modelOverride.trim())
+    ? modelOverride.trim()
+    : PROVIDER_MODEL.ollama;
+
+  const payload = {
+    model,
+    stream: false,
+    format: "json",
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userMessage },
+    ],
+    options: {
+      num_ctx: OLLAMA_NUM_CTX,
+      num_predict: maxTokens,
+    },
+  };
+  if (providerOptions.think === false) {
+    payload.think = false;
+  }
+
+  const { res, data } = await withRetry(`Ollama(${model})`, async () => {
+    const res = await fetch("/api/ollama/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify(payload),
+    });
+    return { res, data: await res.json().catch(() => ({})) };
+  }, onRetry);
+
+  if (!res.ok || data.error) {
+    const msg = data?.error || `HTTP ${res.status} ${res.statusText}`;
+    throw new Error(`Ollama API error (${model}): ${msg}`);
+  }
+
+  return {
+    raw: data.message?.content || "",
+    stopReason:
+      data.done_reason === "length"
+        ? "max_tokens"
+        : (data.done_reason || "stop"),
+    usage: {
+      input_tokens: data.prompt_eval_count ?? 0,
+      output_tokens: data.eval_count ?? 0,
+    },
+    provider: "ollama",
+    model,
+    latencyMs: Date.now() - startMs,
+  };
+}
+
+export function callProvider(provider, systemPrompt, userMessage, maxTokens, onRetry, modelOverride, providerOptions) {
   if (provider === "claude") return callClaude(systemPrompt, userMessage, maxTokens, onRetry);
   if (provider === "gpt")    return callGPT(systemPrompt, userMessage, maxTokens, onRetry);
+  if (provider === "ollama") return callOllama(systemPrompt, userMessage, maxTokens, onRetry, modelOverride, providerOptions);
   return callGemini(systemPrompt, userMessage, maxTokens, onRetry);
 }
 
-// ─── Embedding cosine convergence (OpenAI text-embedding-3-small) ─────────────
+// ─── Embedding cosine convergence (OpenAI or local Ollama) ────────────────────
 // Semantic similarity via dense embeddings. Threshold > 0.85 — topically-related
 // claims score naturally higher than lexical measures, so the bar is set higher.
-// Batches all claims in a single API call (~$0.000002, ~80ms). Fire-and-forget in
-// App.jsx: a missing key or network failure degrades gracefully without aborting the run.
-export async function computeEmbeddingCosine(claims) {
+// Supports OpenAI text-embedding-3-small (default) or a local Ollama embedding
+// model (e.g. nomic-embed-text via VITE_OLLAMA_EMBED_MODEL). Fire-and-forget in
+// App.jsx: a missing key or unreachable server degrades gracefully without aborting.
+export async function computeEmbeddingCosine(claims, { provider = "openai", model } = {}) {
   if (!Array.isArray(claims) || claims.length < 2) return null;
-  const res = await fetch("/api/openai/v1/embeddings", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
-    body: JSON.stringify({ model: "text-embedding-3-small", input: claims }),
-  });
-  const data = await res.json();
-  if (!res.ok || data.error) {
-    throw new Error(`Embedding API error: ${data?.error?.message || `HTTP ${res.status}`}`);
+
+  let embeddings;
+  if (provider === "ollama") {
+    const embedModel = (typeof model === "string" && model.trim()) ? model.trim() : OLLAMA_EMBED_MODEL;
+    if (!embedModel) return null;
+    const res = await fetch("/api/ollama/api/embed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ model: embedModel, input: claims }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) {
+      throw new Error(`Ollama embedding error (${embedModel}): ${data?.error || `HTTP ${res.status}`}`);
+    }
+    embeddings = Array.isArray(data.embeddings) ? data.embeddings : [];
+  } else {
+    const res = await fetch("/api/openai/v1/embeddings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ model: "text-embedding-3-small", input: claims }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) {
+      throw new Error(`Embedding API error: ${data?.error?.message || `HTTP ${res.status}`}`);
+    }
+    embeddings = data.data
+      .sort((a, b) => a.index - b.index)
+      .map((d) => d.embedding);
   }
-  const embeddings = data.data
-    .sort((a, b) => a.index - b.index)
-    .map((d) => d.embedding);
+
+  if (embeddings.length < 2) return null;
 
   function cosineSim(a, b) {
     let dot = 0, magA = 0, magB = 0;
