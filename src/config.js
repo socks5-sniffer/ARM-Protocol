@@ -6,7 +6,11 @@ export const PROVIDER_LABEL = {
   ollama: "Ollama (Local)",
 };
 
-const ANTHROPIC_MODEL = import.meta.env.VITE_ANTHROPIC_MODEL || "claude-sonnet-4-6";
+// Node-safe env reader: Vite inlines `import.meta.env?.VITE_*` in browser builds,
+// while headless Node scripts (`scripts/arm-run.mjs`) fall back to `process.env`.
+const nodeEnv = (typeof process !== "undefined" && process.env) || {};
+
+const ANTHROPIC_MODEL = import.meta.env?.VITE_ANTHROPIC_MODEL || nodeEnv.VITE_ANTHROPIC_MODEL || nodeEnv.ANTHROPIC_MODEL || "claude-sonnet-4-6";
 
 // Matched mid/fast tier panel (June 2026): each provider's fast default tier.
 // GPT-4o and the o-series were retired Feb 2026; Gemini 2.5 Pro superseded by 3.x.
@@ -17,12 +21,12 @@ const ANTHROPIC_MODEL = import.meta.env.VITE_ANTHROPIC_MODEL || "claude-sonnet-4
 //   ollama  → local Ollama runtime   (auto-discovered via /api/ollama/api/tags in the UI)
 // Override per-model via VITE_GPT_MODEL / VITE_GEMINI_MODEL / VITE_OLLAMA_MODEL env vars.
 // Server-side Gemini proxy allowlists these ids — see ALLOWED_GEMINI_MODELS in server.js.
-const GPT_MODEL    = import.meta.env.VITE_GPT_MODEL    || "gpt-5.5-2026-04-23";
-const GEMINI_MODEL = import.meta.env.VITE_GEMINI_MODEL || "gemini-3.5-flash";
-const OLLAMA_MODEL = import.meta.env.VITE_OLLAMA_MODEL || "llama3.1:8b";
+const GPT_MODEL    = import.meta.env?.VITE_GPT_MODEL    || nodeEnv.VITE_GPT_MODEL    || nodeEnv.GPT_MODEL    || "gpt-5.5-2026-04-23";
+const GEMINI_MODEL = import.meta.env?.VITE_GEMINI_MODEL || nodeEnv.VITE_GEMINI_MODEL || nodeEnv.GEMINI_MODEL || "gemini-3.5-flash";
+const OLLAMA_MODEL = import.meta.env?.VITE_OLLAMA_MODEL || nodeEnv.VITE_OLLAMA_MODEL || nodeEnv.OLLAMA_MODEL || "llama3.1:8b";
 
-export const OLLAMA_NUM_CTX     = Number(import.meta.env.VITE_OLLAMA_NUM_CTX || 16384);
-export const OLLAMA_EMBED_MODEL = (import.meta.env.VITE_OLLAMA_EMBED_MODEL || "").trim();
+export const OLLAMA_NUM_CTX     = Number(import.meta.env?.VITE_OLLAMA_NUM_CTX || nodeEnv.VITE_OLLAMA_NUM_CTX || nodeEnv.OLLAMA_NUM_CTX || 16384);
+export const OLLAMA_EMBED_MODEL = String(import.meta.env?.VITE_OLLAMA_EMBED_MODEL || nodeEnv.VITE_OLLAMA_EMBED_MODEL || nodeEnv.OLLAMA_EMBED_MODEL || "").trim();
 
 export const PROVIDER_MODEL = {
   claude: ANTHROPIC_MODEL,
@@ -35,9 +39,9 @@ export const PROVIDER_MODEL = {
 // Never read a VITE_*_API_KEY here: anything VITE_-prefixed is inlined into the
 // browser bundle, which would leak the key to every visitor. The server returns a
 // clear 500 if a key is missing, so no client-side presence check is needed.
-export const TOKENS_R1    = Number(import.meta.env.VITE_TOKENS_R1    || 5000);
-export const TOKENS_R2    = Number(import.meta.env.VITE_TOKENS_R2    || 6500);
-export const TOKENS_GAMMA = Number(import.meta.env.VITE_TOKENS_GAMMA || 8000); // Flash models cap at 8192; 8000 is safe ceiling
+export const TOKENS_R1    = Number(import.meta.env?.VITE_TOKENS_R1    || nodeEnv.VITE_TOKENS_R1    || 5000);
+export const TOKENS_R2    = Number(import.meta.env?.VITE_TOKENS_R2    || nodeEnv.VITE_TOKENS_R2    || 6500);
+export const TOKENS_GAMMA = Number(import.meta.env?.VITE_TOKENS_GAMMA || nodeEnv.VITE_TOKENS_GAMMA || 8000); // Flash models cap at 8192; 8000 is safe ceiling
 
 // ─── Confidence-Δ band edges (descriptive only) ───────────────────────────────
 // These bound the direction/magnitude labels in analysis.js::driftLabel. They no
