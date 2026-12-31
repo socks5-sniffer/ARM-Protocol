@@ -46,7 +46,8 @@ function analyzeDirectory(dir) {
   const abs = path.resolve(dir);
   if (!fs.existsSync(abs)) throw new Error(`Directory not found: ${abs}`);
   const files = fs.readdirSync(abs).filter((f) => f.endsWith(".json")).sort();
-  const byConfig = new Map();
+  const parsed = [];
+  const rolesByBase = new Map();
 
   for (const file of files) {
     let d;
@@ -61,9 +62,20 @@ function analyzeDirectory(dir) {
       beta: d.r1?.beta?._meta?.model || "?",
       gamma: d.r1?.gamma?._meta?.model || "?",
     };
-    const cfgKey = m.alpha === m.beta && m.beta === m.gamma
+    const baseKey = m.alpha === m.beta && m.beta === m.gamma
       ? `mono:${m.alpha}`
       : `${m.alpha} / ${m.beta} / ${m.gamma}`;
+    const roleFlag = Boolean(d.runMeta?.roleInjection);
+    if (!rolesByBase.has(baseKey)) rolesByBase.set(baseKey, new Set());
+    rolesByBase.get(baseKey).add(roleFlag);
+    parsed.push({ file, d, baseKey, roleFlag });
+  }
+
+  const byConfig = new Map();
+  for (const { file, d, baseKey, roleFlag } of parsed) {
+    const cfgKey = rolesByBase.get(baseKey).size > 1
+      ? `${baseKey} [${roleFlag ? "roles" : "noRoles"}]`
+      : baseKey;
     if (!byConfig.has(cfgKey)) byConfig.set(cfgKey, []);
     byConfig.get(cfgKey).push({ file, d });
   }
