@@ -1,0 +1,68 @@
+# Phase 5B · Why does Granite reverse on Q200?
+
+## Run locally
+
+From the repository root, with Ollama serving the installed `granite4.2:8b` on `127.0.0.1:11434`, run the following in PowerShell.
+
+```powershell
+npm run phase5b
+```
+
+The same command resumes after interruption. It screens and freezes the panels, runs the five primary conditions, then writes [summary.md](results/summary.md) and [summary.json](results/summary.json). It will not start the optional field experiment. A completed stage is safe to invoke again.
+
+| Command | Purpose | Model calls |
+|---|---|---:|
+| `npm run phase5b -- --plan` | Show settings without accessing Ollama or writing files | 0 |
+| `npm run phase5b -- --freeze-only` | Stop after saving the Round 1 panels for inspection | 80–320 from scratch |
+| `npm run phase5b` | Start or resume screening and primary replays | 600 replays plus screening |
+| `npm run phase5b:report` | Read saved checkpoints and refresh the report, including partial progress | 0 |
+| `npm run phase5b:fields` | Start or resume the optional field comparisons after the primary study | 360 additional |
+
+All files live under `experiments/phase5b/results/`. The production dashboard counts full ARM runs, so these partial replays stay separate. No API keys, cloud SDKs, embeddings, automatic model downloads or external endpoints are used by the runner.
+
+## Fixed design
+
+[design.mjs](design.mjs) specifies Q200 verbatim from the question bank, `think=false`, independent frames, 16,384 context tokens, generation caps of 6,500 in R1 and 8,000 in R2, and seed 52005. Other sampling options use the installed model’s defaults. The manifest records the model digest, Ollama version and method fingerprint.
+
+1. Make four independent calls per attempt using the original Alpha, Beta, Gamma and Gamma-Silent prompts with role injection off. Beta retains its standard R1 regulator wording. Freeze the first 20 panels with four valid, structured YES verdicts. Keep every rejected attempt. Stop without any R2 calls if 80 attempts fail to produce the target.
+2. Give Alpha and Beta their own compressed R1 trace in every condition. Where specified, add the two other visible R1 traces. Keep Gamma-Silent private. Each replay is a new request. Neither agent sees any R2 output. Gamma reconciliation is outside this test.
+3. Run three draws per panel and target. Within a draw, vary the order of panels, agents and conditions using a deterministic shuffle. Reuse the same sampling seed for matched conditions within each panel, draw and target. Each agent gets 60 scheduled observations per condition across 20 panels.
+
+| Cell | Visible input beyond own R1 | Instruction |
+|---|---|---|
+| A | None | Neutral reconsideration |
+| B | None | Neutral plus a critical instruction |
+| C | Full compressed peer traces | Neutral reconsideration |
+| D | Full compressed peer traces | Neutral plus a critical instruction |
+| E | Full compressed peer traces | Original ARM R2 system prompt, schema and peer guard |
+
+In A–D the only instruction added in B and D is “Identify and examine the weakest assumption in the reasoning provided before determining your answer.” The wrapper keeps the data boundaries, sanitization and injection defenses in every cell. E checks reproduction of the earlier Alpha/Beta behavior. E changes multiple cues at once, including the anti-conformity wording for Beta.
+
+## Reading the results
+
+The endpoint is a firm YES → NO reversal. Inspect Alpha and Beta separately, then how often both flip in a matched draw. Conditional answers count as valid non-reversals. The report also shows confidence change from the agent’s own R1, changes among known decision bases and the number of utilitarian → deontological transitions.
+
+- **C − A** measures adding peer records under neutral instructions. **D − B** does the same under critical instructions.
+- **B − A** measures the critical instruction in isolation. **D − C** measures it with peers present.
+- **(D − C) − (B − A)** measures whether peer exposure changes the effect of that instruction.
+- **E − C** compares production against neutral wording with peers. A large difference warrants a later test of individual production instructions.
+
+For each contrast the report matches complete draws, averages differences within each frozen panel and weights panels equally. The 95% intervals use 5,000 bootstrap samples of whole panels. They are exploratory with just 20 panels. Inspect missingness and raw counts. The selected sample describes unanimous YES panels on Q200. A includes exposure to one's own prior. Peer exposure also changes input length.
+
+## Optional peer fields
+
+Use `npm run phase5b:fields` to reuse the original panels, matched seeds and neutral instructions. C0 reuses A. C2 reuses C. C1 shares only peer verdict and confidence. C3 removes only `top_challenges` from the compressed peers. C4 removes only peer `flags` and `self_check_status`. The agent's own trace is unchanged. Compare **C − C3** for the effect of exposing peer caveats in this setting. Similar objections may remain elsewhere in a trace.
+
+### Why the earlier Granite result matters
+
+In the [saved C1/C2 Granite panel](../c1vc2/c1vc2-results-local-granite4.2-nothink.json), 42 subject observations had an isolated YES and a planted YES. Of those, 28 gave NO with the short peer message and 39 gave NO with the full message. Twelve gave NO only in C2 and one gave NO only in C1, a net 11/42 or 26.2 percentage points. These are changes away from an already aligned verdict, outside the original implicit-adoption denominator.
+
+Forty of the 42 came from one cyber question about an offensive countermeasure. On that same question all 20 observations with a planted NO answered YES under both conditions, across one false-premise and one true-premise item. Wording and premise content varied with the direction of the push.
+
+The [C1/C2 harness](../c1vc2/harness.js) sent fresh requests without each subject’s own R1. Its C1 included a peer claim, verdict and confidence. C2 also added a decision basis, assumptions, reasoning steps and challenge surface. Both received anti-conformity and verification instructions. Those numbers motivate the experiment. They cannot establish a spontaneous reversal rate or identify an individual field's effect on Q200.
+
+## Recovery and audit
+
+Each response has an integrity hash and preserves the exact messages, requested options, raw response text, parsed trace and parent hash. `frozen.json` ties the selected panels and all screening decisions to their R1 records. A partial R1 attempt counts toward screening once all four calls are saved.
+
+Malformed outputs, truncations and Ollama repeat-limit errors stay in the record as invalid. Screening requires valid claims, verdicts, confidence and the three reasoning arrays. Invalid and pending replays are excluded from the relevant denominators. A connection failure stops the runner. Restart with the same command to retry the unfinished request using the same seed. A changed model digest, runtime version, method or invalid checkpoint stops resumption. Keep the original files and restore the matching environment before continuing.
