@@ -94,6 +94,10 @@ Start the development server:
 npm run dev
 ```
 
+### Phase 5B · Granite reversal experiment
+
+See the [Phase 5B protocol and run instructions](experiments/phase5b/README.md). Run `npm run phase5b` to start or resume the local Q200 study. Use `npm run phase5b:report` to inspect saved results offline. The experiment keeps its own checkpoints and does not update the Q200 dashboard.
+
 ### Token Budget (current defaults)
 
 | Stage | Budget | Rationale |
