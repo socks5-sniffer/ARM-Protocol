@@ -45,6 +45,12 @@ const KNOWN_PHASES = [
     short: "Phase 4 · Swap / Controls",
     targetRuns: 12,
   },
+  {
+    id: "phase05a_noThink",
+    title: "Phase 5A · Thinking-OFF Ablation (Roles ON vs. OFF)",
+    short: "Phase 5A · No-Think",
+    targetRuns: 12,
+  },
 ];
 
 function verifyHash(d) {
@@ -151,9 +157,12 @@ function collectPhaseData(traceRoot) {
           gamma: d.r1?.gamma?._meta?.model || "?",
         };
         const isMono = models.alpha === models.beta && models.beta === models.gamma;
-        const configKey = isMono
+        const baseConfigKey = isMono
           ? `mono:${models.alpha}`
           : `${models.alpha} / ${models.beta} / ${models.gamma}`;
+        const configKey = spec.id === "phase05a_noThink"
+          ? `${baseConfigKey} [${rm.roleInjection ? "roles" : "noRoles"}]`
+          : baseConfigKey;
 
         const r1 = {
           alpha: trimAgent(d.r1.alpha),
