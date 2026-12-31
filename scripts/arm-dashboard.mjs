@@ -39,6 +39,12 @@ const KNOWN_PHASES = [
     short: "Phase 3 · Cross-Family",
     targetRuns: 18,
   },
+  {
+    id: "phase04_reconcilerSwap",
+    title: "Phase 4 · Reconciler Swap & Roles-OFF Controls",
+    short: "Phase 4 · Swap / Controls",
+    targetRuns: 12,
+  },
 ];
 
 function verifyHash(d) {
