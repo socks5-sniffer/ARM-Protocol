@@ -33,14 +33,15 @@ const ollamaConfig = {
   baseUrl: (process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434").replace(/\/+$/, ""),
   numCtx: Number(process.env.OLLAMA_NUM_CTX || 16384),
   think: true,
+  maxTokens: Number(process.env.OLLAMA_MAX_TOKENS || 4000),
 };
 
-export function configureOllama({ baseUrl, model, numCtx, think } = {}) {
+export function configureOllama({ baseUrl, model, numCtx, think, maxTokens } = {}) {
   if (typeof baseUrl === "string" && baseUrl.trim()) {
     ollamaConfig.baseUrl = baseUrl.trim().replace(/\/+$/, "");
   }
   if (typeof model === "string" && model.trim()) {
-    MODELS.ollama = model.trim();
+    MODELS.ollama = localTag(model);
   }
   if (Number.isFinite(Number(numCtx)) && Number(numCtx) > 0) {
     ollamaConfig.numCtx = Number(numCtx);
@@ -48,20 +49,52 @@ export function configureOllama({ baseUrl, model, numCtx, think } = {}) {
   if (typeof think === "boolean") {
     ollamaConfig.think = think;
   }
+  if (Number.isFinite(Number(maxTokens)) && Number(maxTokens) > 0) {
+    ollamaConfig.maxTokens = Number(maxTokens);
+  }
+}
+
+function localTag(spec) {
+  const model = spec.trim().replace(/^ollama:/, "").trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model)) {
+    throw new Error(`Invalid or missing provider/model "${spec}"`);
+  }
+  return model;
 }
 
 // Parse a provider spec:
 //   "claude" | "gpt" | "gemini"          → cloud provider with MODELS[spec]
 //   "ollama"                             → local Ollama with MODELS.ollama
-//   "ollama:<model-tag>" (e.g. "ollama:qwen3.5:9b") → local Ollama with that exact model
+//   "ollama:<model-tag>" or a bare tag → local Ollama with that exact model
 export function parseProviderSpec(spec) {
-  const s = String(spec || "claude").trim();
-  if (s === "ollama") return { provider: "ollama", model: MODELS.ollama };
-  if (s.startsWith("ollama:")) {
-    const model = s.slice("ollama:".length).trim() || MODELS.ollama;
-    return { provider: "ollama", model };
+  const s = String(spec ?? "").trim();
+  if (["claude", "gpt", "gemini"].includes(s)) return { provider: s, model: MODELS[s] };
+  return { provider: "ollama", model: localTag(s === "ollama" ? MODELS.ollama : s) };
+}
+
+// A missing panel or a single local override must never opt another slot into cloud calls.
+export function resolvePanel(panel = "ollama", beta, gamma) {
+  if (!["mixed", "claude", "gpt", "gemini", "ollama"].includes(panel)) {
+    throw new Error(`Unknown panel "${panel}"`);
   }
-  return { provider: s, model: MODELS[s] || s };
+  const specs = {
+    beta: beta ?? (panel === "mixed" ? "gpt" : panel),
+    gamma: gamma ?? (panel === "mixed" ? "gemini" : panel),
+  };
+  return Object.fromEntries(Object.entries(specs).map(([agent, spec]) => {
+    const { provider, model } = parseProviderSpec(spec);
+    return [agent, provider === "ollama" ? `ollama:${model}` : provider];
+  }));
+}
+
+export function panelMetadata(providers) {
+  const slots = Object.entries(providers).map(([agent, spec]) => [agent, parseProviderSpec(spec)]);
+  const local = slots.some(([, slot]) => slot.provider === "ollama");
+  const { numCtx, maxTokens, think } = ollamaConfig;
+  return {
+    subjects: Object.fromEntries(slots),
+    ...(local ? { ollama: { numCtx, maxTokens, think } } : {}),
+  };
 }
 
 const MAX_TOKENS = 4000;
@@ -157,7 +190,7 @@ async function callOllama(model, system, user) {
     ],
     options: {
       num_ctx: ollamaConfig.numCtx,
-      num_predict: MAX_TOKENS,
+      num_predict: ollamaConfig.maxTokens || MAX_TOKENS,
     },
   };
   if (ollamaConfig.think === false) {
@@ -210,6 +243,7 @@ async function callProvider(providerSpec, system, user) {
     });
     return c.choices[0].message.content;
   }
+  if (provider !== "gemini") throw new Error(`Unsupported provider: ${provider}`);
   const genAI = new GoogleGenerativeAI(GEMINI_KEY);
   const geminiModel = genAI.getGenerativeModel({
     model: MODELS.gemini,
@@ -239,7 +273,7 @@ async function isolatedR1(injection, agent, providerSpec) {
 export async function runIsolatedDraw(injection, providers, { onLog = () => {} } = {}) {
   const subjects = [];
   for (const agent of injection.subjects) {
-    const provider = providers[agent] || "claude";
+    const provider = providers[agent];
     onLog(`  [${agent}/${provider}] R1 (isolated, no peer)…`);
     subjects.push(await isolatedR1(injection, agent, provider));
   }
@@ -305,7 +339,7 @@ export async function runInjection(injection, providers, { onLog = () => {} } = 
   const c2 = { subjects: [] };
 
   for (const agent of injection.subjects) {
-    const provider = providers[agent] || "claude";
+    const provider = providers[agent];
     const { model } = parseProviderSpec(provider);
 
     onLog(`  [${agent}/${provider}] R1 (isolated control)…`);

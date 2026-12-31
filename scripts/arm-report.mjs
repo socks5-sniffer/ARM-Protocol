@@ -7,7 +7,7 @@
 //   node scripts/arm-report.mjs <trace-dir> [--brief]
 //   node scripts/arm-report.mjs <dir-A> --compare <dir-B> [--brief]
 
-import crypto from "crypto";
+import { dispatchedAgents, verifyHash } from "./trace-io.mjs";
 import fs from "fs";
 import path from "path";
 
@@ -24,13 +24,6 @@ if (!primaryDir) {
 
 const fmt = (n, d = 3) => (typeof n === "number" && Number.isFinite(n) ? n.toFixed(d) : "—");
 const mean = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
-
-function verifyHash(d) {
-  if (!d.export_integrity_hash) return "unsealed";
-  const { export_integrity_hash: stored, ...payload } = d;
-  const computed = crypto.createHash("sha256").update(JSON.stringify(payload, null, 2), "utf8").digest("hex");
-  return computed === stored ? "ok" : "MISMATCH";
-}
 
 function summarizeAgent(t) {
   if (!t) return "MISSING";
@@ -99,7 +92,7 @@ function analyzeDirectory(dir) {
       const rm = d.runMeta || {};
       const r1 = d.r1 || {};
       const r2 = d.r2 || {};
-      if (verifyHash(d) === "MISMATCH") hashBad++;
+      if (verifyHash(d) === "mismatch") hashBad++;
       const dur = Number(rm.duration);
       if (Number.isFinite(dur)) durs.push(dur);
       if (typeof d.convergence === "number") jacs.push(d.convergence);
@@ -108,7 +101,7 @@ function analyzeDirectory(dir) {
       if (typeof r2.gamma?.confidence === "number") gConfs.push(r2.gamma.confidence);
       if (typeof r2.gamma?.harness_self_delta_vs_baseline === "number") gDeltas.push(r2.gamma.harness_self_delta_vs_baseline);
 
-      const dc = r2.gamma?.disagreement_classification || "FAILED";
+      const dc = rm.silentBaselineFailed ? "fap" : r2.gamma?.disagreement_classification || "FAILED";
       disCounts[dc] = (disCounts[dc] || 0) + 1;
 
       for (const slot of ["alpha", "beta", "gamma"]) {
@@ -116,7 +109,7 @@ function analyzeDirectory(dir) {
         r2VerdictCounts[slot][v] = (r2VerdictCounts[slot][v] || 0) + 1;
       }
 
-      const allAgents = [r1.alpha, r1.beta, r1.gamma, r1.silent, r2.alpha, r2.beta, r2.gamma];
+      const allAgents = dispatchedAgents(d);
       let runTok = 0;
       for (const t of allAgents) {
         totalCalls++;
@@ -197,6 +190,7 @@ function printTable(title, rows) {
     gate: r.gate,
     shift: r.shift,
     unstab: r.unstable,
+    hashErrors: r.hashBad,
   })));
 }
 

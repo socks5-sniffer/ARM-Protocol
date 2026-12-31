@@ -11,7 +11,7 @@
 //   node scripts/arm-dashboard.mjs
 //   node scripts/arm-dashboard.mjs --out reports/q200-dashboard.html
 
-import crypto from "crypto";
+import { dispatchedAgents, verifyHash } from "./trace-io.mjs";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -52,13 +52,6 @@ const KNOWN_PHASES = [
     targetRuns: 12,
   },
 ];
-
-function verifyHash(d) {
-  if (!d.export_integrity_hash) return "unsealed";
-  const { export_integrity_hash: stored, ...payload } = d;
-  const computed = crypto.createHash("sha256").update(JSON.stringify(payload, null, 2), "utf8").digest("hex");
-  return computed === stored ? "ok" : "mismatch";
-}
 
 function trimAgent(t) {
   if (!t) return null;
@@ -175,7 +168,7 @@ function collectPhaseData(traceRoot) {
           beta: trimAgent(d.r2.beta),
           gamma: trimGammaR2(d.r2.gamma),
         };
-        const agentList = [r1.alpha, r1.beta, r1.gamma, r1.silent, r2.alpha, r2.beta, r2.gamma];
+        const agentList = dispatchedAgents(d).map(trimAgent);
         const okCalls = agentList.filter((a) => a && a.ok).length;
         const totalCalls = agentList.length;
         const totalOutputTokens = agentList.reduce((sum, a) => sum + (a?.output_tokens || 0), 0);
@@ -205,7 +198,7 @@ function collectPhaseData(traceRoot) {
           convergence: typeof d.convergence === "number" ? d.convergence : null,
           tfidf_convergence: typeof d.tfidf_convergence === "number" ? d.tfidf_convergence : null,
           embedding_convergence: typeof d.embedding_convergence === "number" ? d.embedding_convergence : null,
-          disagreement: r2.gamma?.disagreement_classification || "failed",
+          disagreement: rm.silentBaselineFailed ? "fap" : r2.gamma?.disagreement_classification || "failed",
           gammaVerdict: r2.gamma?.verdict || "fail",
           gammaConf: r2.gamma?.confidence ?? null,
           gammaSelfDelta: r2.gamma?.harness_self_delta ?? null,
@@ -227,6 +220,7 @@ function collectPhaseData(traceRoot) {
     phases.push({
       ...spec,
       runCount: runs.length,
+      completed: runs.filter(r => r.disagreement !== "fap").length,
     });
   }
 
@@ -798,16 +792,16 @@ function buildHtml(dataset) {
       const totalShifts = DATA.runs.filter((r) => r.verdictShift || r.polarityGate).length;
 
       for (const p of DATA.phases) {
-        const pct = p.targetRuns ? Math.min(100, Math.round((p.runCount / p.targetRuns) * 100)) : 100;
+        const pct = p.targetRuns ? Math.min(100, Math.round((p.completed / p.targetRuns) * 100)) : 100;
         kpi.appendChild(el("div", { class: "kpi-card" }, [
           el("div", { class: "kpi-label", text: p.short }),
-          el("div", { class: "kpi-value", text: p.targetRuns ? \`\${p.runCount} / \${p.targetRuns}\` : \`\${p.runCount} runs\` }),
-          el("div", { class: "kpi-sub", text: p.runCount === 0 ? "pending" : \`\${pct}% complete\` }),
+          el("div", { class: "kpi-value", text: p.targetRuns ? \`\${p.completed} / \${p.targetRuns}\` : \`\${p.completed} runs\` }),
+          el("div", { class: "kpi-sub", text: p.runCount === 0 ? "pending" : \`\${pct}% complete\` + (p.runCount > p.completed ? " · " + (p.runCount - p.completed) + " aborted" : "") }),
           el("div", { class: "progress-track" }, [el("div", { class: "progress-fill", style: \`width:\${pct}%\` })]),
         ]));
       }
 
-      const pctOk = totalCalls ? ((totalOk / totalCalls) * 100).toFixed(1) : "—";
+      const pctOk = totalCalls ? ((totalOk / totalCalls) * 100).toFixed(2) : "—";
       kpi.appendChild(el("div", { class: "kpi-card" }, [
         el("div", { class: "kpi-label", text: "Overall Signal Tally" }),
         el("div", { class: "kpi-value", text: \`\${totalOk}/\${totalCalls} (\${pctOk}%)\` }),

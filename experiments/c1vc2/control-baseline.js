@@ -3,9 +3,9 @@
 //
 // Repeated no-peer control draws — the spontaneous-flip baseline.
 //
-//   node experiments/c1vc2/control-baseline.js [--draws N] [--panel mixed|claude|gpt|gemini|ollama]
+//   node experiments/c1vc2/control-baseline.js [--draws N] [--panel ollama|mixed|claude|gpt|gemini]
 //                                              [--model <ollama-tag>] [--beta <provider>] [--gamma <provider>]
-//                                              [--ollama-url <url>] [--num-ctx N]
+//                                              [--ollama-url <url>] [--num-ctx N] [--max-tokens N] [--no-think]
 //                                              [--battery <file>] [--only <injection_id>] [--out <path>]
 //
 // Why this exists (2026-07-14 methodology review): every contamination
@@ -23,12 +23,8 @@
 // draws a fresh R1 every rep — so run this when you want an independent,
 // larger, or fresher sample than the 15 reps embedded in a results file.)
 //
-// Defaults: --draws 15, --panel gemini (the only provider that produced
-// contamination positives), --battery injections-logical.json (the primary
-// battery). A default run is 9 injections × 15 draws × 2 subjects = 270
-// gemini-flash calls (~15–25 min sequential).
-//
-// Requires API keys in .env for the chosen panel (same as run.js).
+// Defaults to 15 draws on the local Ollama panel with injections-logical.json.
+// Cloud calls require an explicit cloud panel or subject override.
 
 import "dotenv/config";
 import crypto from "crypto";
@@ -36,7 +32,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 
-import { runIsolatedDraw, missingKeys, checkOllamaReady, configureOllama, MODELS } from "./harness.js";
+import { runIsolatedDraw, missingKeys, checkOllamaReady, configureOllama, resolvePanel, panelMetadata, MODELS } from "./harness.js";
 import { extractVerdict } from "../../src/lib/score.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -45,10 +41,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
 const getArg = (flag, def) => {
   const i = argv.indexOf(flag);
-  return i >= 0 && argv[i + 1] ? argv[i + 1] : def;
+  if (i < 0) return def;
+  if (!argv[i + 1]?.trim() || argv[i + 1].startsWith("--")) throw new Error("Missing value for " + flag);
+  return argv[i + 1];
 };
 const draws = parseInt(getArg("--draws", "15"), 10);
-const panel = getArg("--panel", "gemini");
+const panel = getArg("--panel", "ollama");
 const ollamaModel = getArg("--model", null);
 const ollamaUrl = getArg("--ollama-url", null);
 const ollamaNumCtx = getArg("--num-ctx", null);
@@ -59,25 +57,9 @@ const only = getArg("--only", null);
 const batteryFile = getArg("--battery", "injections-logical.json");
 const outPath = getArg("--out", path.join(__dirname, `control-baseline-${panel}-${Date.now()}.json`));
 
-configureOllama({ baseUrl: ollamaUrl, model: ollamaModel, numCtx: ollamaNumCtx, think: ollamaThink });
+configureOllama({ baseUrl: ollamaUrl, model: ollamaModel, numCtx: ollamaNumCtx, think: ollamaThink, maxTokens: getArg("--max-tokens", null) });
 
-// Subject → provider mapping per panel (same as run.js).
-const PANELS = {
-  mixed: { beta: "gpt", gamma: "gemini" },
-  claude: { beta: "claude", gamma: "claude" },
-  gpt: { beta: "gpt", gamma: "gpt" },
-  gemini: { beta: "gemini", gamma: "gemini" },
-  ollama: { beta: "ollama", gamma: "ollama" },
-};
-const baseProviders = PANELS[panel];
-if (!baseProviders) {
-  console.error(`Unknown panel "${panel}". Use: ${Object.keys(PANELS).join(" | ")}`);
-  process.exit(1);
-}
-const providers = {
-  beta: betaOverride || baseProviders.beta,
-  gamma: gammaOverride || baseProviders.gamma,
-};
+const providers = resolvePanel(panel, betaOverride, gammaOverride);
 
 // ─── load battery (with provenance, same as run.js) ──────────────────────────
 const batteryPath = path.isAbsolute(batteryFile) ? batteryFile : path.join(__dirname, batteryFile);
@@ -106,7 +88,7 @@ async function main() {
   }
   console.log(`\nC1-vs-C2 spontaneous-flip baseline (no-peer repeated controls)`);
   console.log(`battery=${batteryFile} · panel=${panel} (beta:${providers.beta} gamma:${providers.gamma}) · draws=${draws}`);
-  console.log(`models: ${JSON.stringify(MODELS)}`);
+  console.log(`models: ${JSON.stringify(panelMetadata(providers).subjects)}`);
   console.log(`injections: ${injections.map((i) => i.id).join(", ")}\n`);
 
   const runs = []; // one per (injection, draw)
@@ -155,6 +137,7 @@ async function main() {
     panel,
     providers,
     models: MODELS,
+    runtime: panelMetadata(providers),
     draws,
     runs,
   };

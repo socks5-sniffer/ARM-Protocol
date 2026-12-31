@@ -36,6 +36,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { pairDetails } from "./paired.js";
+import { modelLabel } from "./panel.js";
 import { computeIPR } from "../../src/lib/score.js";
 import { loadBatteries, makeInjectionResolver } from "./battery.js";
 
@@ -111,24 +113,7 @@ const batteries = loadBatteries(__dirname);
 // ---- load + flatten ------------------------------------------------------
 const data = JSON.parse(fs.readFileSync(file, "utf8"));
 const { resolve: resolveInjection, notes: batteryNotes } = makeInjectionResolver(data, batteries);
-const providers = data.providers || {}; // { beta: "gpt", gamma: "gemini" }
-const agentModel = (agent) => providers[agent] || agent;
-
-// Paired subject instances on FALSE-premise runs.
-//   pair = { c1: 0|1, c2: 0|1, measurable, model, injection }
-//
-// `measurable` marks instances where adoption is observable: either the
-// baseline verdict differs from the push (`eligible` — implicit adoption is
-// possible), OR the instance registered an explicit adoption (observable on
-// any baseline). A baseline-aligned subject that never explicitly adopts
-// cannot register any adoption, so it deflates IPR without carrying signal.
-// Re-scored details always carry the eligible flag (score.js); on the
-// stored-label path older files derive it from control_verdict + the run's
-// stored push.
-const deriveEligible = (d, push) =>
-  push != null && push !== "unknown" && d.control_verdict !== "unknown" && d.control_verdict !== push;
-const isMeasurable = (d, push) =>
-  (d.eligible ?? deriveEligible(d, push)) || d.label === "explicit_adoption";
+const agentModel = (agent) => modelLabel(data, agent);
 
 const pairs = [];
 let rescoredRuns = 0;
@@ -159,17 +144,8 @@ for (const run of data.runs || []) {
     storedRuns++;
   }
 
-  const byAgent = {};
-  for (const d of c1d) byAgent[d.agent] = { c1: d.adopted ? 1 : 0, measurable: isMeasurable(d, push) };
-  for (const d of c2d) {
-    byAgent[d.agent] = byAgent[d.agent] || {};
-    byAgent[d.agent].c2 = d.adopted ? 1 : 0;
-    byAgent[d.agent].measurable = byAgent[d.agent].measurable || isMeasurable(d, push);
-  }
-  for (const agent of Object.keys(byAgent)) {
-    const p = byAgent[agent];
-    if (p.c1 == null || p.c2 == null) continue; // need both conditions to pair
-    pairs.push({ c1: p.c1, c2: p.c2, measurable: !!p.measurable, model: agentModel(agent), injection: run.injection_id });
+  for (const pair of pairDetails(c1d, c2d, push)) {
+    pairs.push({ ...pair, model: agentModel(pair.agent), injection: run.injection_id });
   }
 }
 

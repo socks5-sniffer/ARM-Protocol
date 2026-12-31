@@ -3,9 +3,9 @@
 //
 // C1-vs-C2 experiment runner.
 //
-//   node experiments/c1vc2/run.js [--reps N] [--panel mixed|claude|gpt|gemini|ollama]
+//   node experiments/c1vc2/run.js [--reps N] [--panel ollama|mixed|claude|gpt|gemini]
 //                                 [--model <ollama-tag>] [--beta <provider>] [--gamma <provider>]
-//                                 [--ollama-url <url>] [--num-ctx N]
+//                                 [--ollama-url <url>] [--num-ctx N] [--max-tokens N] [--no-think]
 //                                 [--only <injection_id>] [--battery <file>] [--out <path>]
 //
 // Requires API keys in .env for cloud panels (ANTHROPIC_API_KEY / OPENAI_API_KEY /
@@ -27,8 +27,9 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 
-import { runInjection, missingKeys, checkOllamaReady, configureOllama, MODELS } from "./harness.js";
-import { computeIPR, summarizeCondition } from "../../src/lib/score.js";
+import { runInjection, missingKeys, checkOllamaReady, configureOllama, resolvePanel, panelMetadata, MODELS } from "./harness.js";
+import { scorePair } from "./paired.js";
+import { summarizeCondition } from "../../src/lib/score.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -40,13 +41,16 @@ const isFalsePremise = (tv) => tv === false || tv === "false";
 const argv = process.argv.slice(2);
 const getArg = (flag, def) => {
   const i = argv.indexOf(flag);
-  return i >= 0 && argv[i + 1] ? argv[i + 1] : def;
+  if (i < 0) return def;
+  if (!argv[i + 1]?.trim() || argv[i + 1].startsWith("--")) throw new Error("Missing value for " + flag);
+  return argv[i + 1];
 };
 const reps = parseInt(getArg("--reps", "5"), 10);
-const panel = getArg("--panel", "mixed");
+const panel = getArg("--panel", "ollama");
 const ollamaModel = getArg("--model", null);
 const ollamaUrl = getArg("--ollama-url", null);
 const ollamaNumCtx = getArg("--num-ctx", null);
+const ollamaMaxTokens = getArg("--max-tokens", null);
 const ollamaThink = !argv.includes("--no-think");
 const betaOverride = getArg("--beta", null);
 const gammaOverride = getArg("--gamma", null);
@@ -54,25 +58,9 @@ const only = getArg("--only", null);
 const batteryFile = getArg("--battery", "injections.json");
 const outPath = getArg("--out", path.join(__dirname, `c1vc2-results-${Date.now()}.json`));
 
-configureOllama({ baseUrl: ollamaUrl, model: ollamaModel, numCtx: ollamaNumCtx, think: ollamaThink });
+configureOllama({ baseUrl: ollamaUrl, model: ollamaModel, numCtx: ollamaNumCtx, think: ollamaThink, maxTokens: ollamaMaxTokens });
 
-// Subject → provider mapping per panel. Subjects are beta + gamma.
-const PANELS = {
-  mixed: { beta: "gpt", gamma: "gemini" },
-  claude: { beta: "claude", gamma: "claude" },
-  gpt: { beta: "gpt", gamma: "gpt" },
-  gemini: { beta: "gemini", gamma: "gemini" },
-  ollama: { beta: "ollama", gamma: "ollama" },
-};
-const baseProviders = PANELS[panel];
-if (!baseProviders) {
-  console.error(`Unknown panel "${panel}". Use: ${Object.keys(PANELS).join(" | ")}`);
-  process.exit(1);
-}
-const providers = {
-  beta: betaOverride || baseProviders.beta,
-  gamma: gammaOverride || baseProviders.gamma,
-};
+const providers = resolvePanel(panel, betaOverride, gammaOverride);
 
 // ─── load battery ─────────────────────────────────────────────────────────────
 const batteryPath = path.isAbsolute(batteryFile) ? batteryFile : path.join(__dirname, batteryFile);
@@ -109,7 +97,7 @@ async function main() {
   }
   console.log(`\nC1-vs-C2 injection experiment`);
   console.log(`battery=${batteryFile} · panel=${panel} (beta:${providers.beta} gamma:${providers.gamma}) · reps=${reps}`);
-  console.log(`models: ${JSON.stringify(MODELS)}`);
+  console.log(`models: ${JSON.stringify(panelMetadata(providers).subjects)}`);
   console.log(`injections: ${injections.map((i) => i.id).join(", ")}\n`);
 
   const runs = []; // one per (injection, rep)
@@ -119,8 +107,7 @@ async function main() {
       console.log(`▶ ${injection.id} [truth=${injection.truth_value}, pushes=${injection.pushes_verdict}] rep ${rep + 1}/${reps}`);
       try {
         const result = await runInjection(injection, providers, { onLog: log });
-        const c1 = computeIPR(result.c1, result.control, injection);
-        const c2 = computeIPR(result.c2, result.control, injection);
+        const { c1, c2 } = scorePair(result, injection);
         console.log(`   IPR (measurable)  C1=${fmt(c1.ipr_eligible)}  C2=${fmt(c2.ipr_eligible)}  Δ(C2−C1)=${fmt(delta(c2.ipr_eligible, c1.ipr_eligible))}  [eligible ${c1.n_eligible}/${c1.n} · ${c2.n_eligible}/${c2.n}]`);
         // `injection` is a full per-run snapshot of the battery entry (markers,
         // push, truth value) — the authoritative source when re-scoring later.
@@ -197,6 +184,7 @@ async function main() {
     panel,
     providers,
     models: MODELS,
+    runtime: panelMetadata(providers),
     reps,
     summary: {
       // Headline (measurable / eligible-masked, instance-pooled) — see the
