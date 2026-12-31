@@ -3,6 +3,13 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { callProvider, listOllamaModels, computeEmbeddingCosine } from '../api.js';
 
 describe('Ollama local transport', () => {
+  it('rejects unsupported providers before sending a prompt', () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    expect(() => callProvider('gemni', 'sys', 'usr', 100)).toThrow(/Unsupported provider/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();

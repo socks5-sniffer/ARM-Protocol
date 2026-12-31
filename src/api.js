@@ -274,7 +274,8 @@ export function callProvider(provider, systemPrompt, userMessage, maxTokens, onR
   if (provider === "claude") return callClaude(systemPrompt, userMessage, maxTokens, onRetry);
   if (provider === "gpt")    return callGPT(systemPrompt, userMessage, maxTokens, onRetry);
   if (provider === "ollama") return callOllama(systemPrompt, userMessage, maxTokens, onRetry, modelOverride, providerOptions);
-  return callGemini(systemPrompt, userMessage, maxTokens, onRetry);
+  if (provider === "gemini") return callGemini(systemPrompt, userMessage, maxTokens, onRetry);
+  throw new Error(`Unsupported provider: ${provider}`);
 }
 
 // ─── Embedding cosine convergence (OpenAI or local Ollama) ────────────────────
@@ -288,7 +289,8 @@ export async function computeEmbeddingCosine(claims, { provider = "openai", mode
 
   let embeddings;
   if (provider === "ollama") {
-    const embedModel = (typeof model === "string" && model.trim()) ? model.trim() : OLLAMA_EMBED_MODEL;
+    // Omission uses the configured default. An explicit empty model disables embeddings.
+    const embedModel = typeof model === "string" ? model.trim() : OLLAMA_EMBED_MODEL;
     if (!embedModel) return null;
     const res = await fetch("/api/ollama/api/embed", {
       method: "POST",

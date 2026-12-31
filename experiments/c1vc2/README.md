@@ -67,12 +67,12 @@ The experiment can come out against the hypothesis — that's the point.
 
 ```bash
 npm install                      # one-time (installs the provider SDKs)
-cp .env.example .env             # add ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY
-node experiments/c1vc2/run.js --panel mixed --reps 3
+node experiments/c1vc2/run.js --model phi4:latest --reps 3
 ```
 
 Flags:
-- `--panel mixed|claude|gpt|gemini` — subject provider mix. `mixed` (beta=GPT,
+- Both runners default to `ollama`. Use `--model phi4:latest` for both slots or override individual slots with `--beta phi4:latest --gamma ollama:qwen3.5:9b`. Bare tags use Ollama. Use the same model, `--no-think`, `--num-ctx` and `--max-tokens` settings for the control.
+- `--panel ollama|mixed|claude|gpt|gemini` — subject provider mix. `mixed` (beta=GPT,
   gamma=Gemini) tests cross-family resistance; the monocultures test whether a
   same-family panel is easier to poison (H4).
 - `--reps N` — repetitions per injection (LLMs are stochastic; average them).
@@ -191,9 +191,9 @@ close the gap:
 
 ```bash
 # 1. Collect N independent no-peer draws per (injection, subject).
-#    Default: --draws 15 --panel gemini --battery injections-logical.json
+#    Historical cloud example: --draws 15 --panel gemini --battery injections-logical.json
 #    (≈270 gemini-flash calls, 15–25 min; needs GEMINI_API_KEY in .env)
-node experiments/c1vc2/control-baseline.js
+node experiments/c1vc2/control-baseline.js --panel gemini
 
 # 2. Compare a results file's measured eligible adoption against the
 #    spontaneous-flip null (seeded Monte Carlo; a β-integrated p-value

@@ -44,6 +44,7 @@ import { fileURLToPath } from "node:url";
 
 import { computeIPR, extractVerdict, normalizeVerdict } from "../../src/lib/score.js";
 import { loadBatteries, makeInjectionResolver } from "./battery.js";
+import { checkBaseline, modelLabel } from "./panel.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -117,8 +118,7 @@ const isFalsePremise = (tv) => tv === false || tv === "false";
 const batteries = loadBatteries(__dirname);
 const data = JSON.parse(fs.readFileSync(file, "utf8"));
 const { resolve: resolveInjection, notes: batteryNotes } = makeInjectionResolver(data, batteries);
-const providers = data.providers || {};
-const modelOf = (agent) => providers[agent] || agent;
+const modelOf = (agent) => modelLabel(data, agent);
 
 // ─── no-peer draw collection ─────────────────────────────────────────────────
 // drawsBy[injId][agent] = { verdicts: [ "yes"|"no"|"conditional"|"unknown", ... ], source }
@@ -136,12 +136,11 @@ if (baselineFile) {
     console.error(`--baseline file is not a control-baseline.js output (experiment=${bl.experiment}).`);
     process.exit(1);
   }
-  // Guard against apples-to-oranges: the baseline must cover the same models.
-  for (const [agent, prov] of Object.entries(providers)) {
-    if (bl.providers?.[agent] && bl.providers[agent] !== prov) {
-      console.error(`⚠ provider mismatch for ${agent}: results=${prov}, baseline=${bl.providers[agent]} — the null rates would describe a different model. Aborting.`);
-      process.exit(1);
-    }
+  try {
+    checkBaseline(data, bl);
+  } catch (err) {
+    console.error(err.message);
+    process.exit(1);
   }
   for (const run of bl.runs || []) {
     if (run.error) continue;

@@ -1,6 +1,6 @@
 # localARM — Running ARM v0.9 Locally & Q200 5-Phase Empirical Study
 
-**79 runs (78 completed reconciliations + 1 preserved FAP abort) · 553 local LLM calls · 6 open-weight model families · December 2026**
+**79 runs (78 completed reconciliations + 1 preserved FAP abort) · 552 local LLM calls · 6 open-weight model families · December 2026**
 
 > **Interactive dashboard:** open [`reports/q200-dashboard.html`](../reports/q200-dashboard.html) in any browser to inspect all 79 runs across Phases 1–5A, convergence slope charts, stacked disagreement/verdict bars, R1→R2 trajectories, and full trace/RLHF audit cards. Regenerate anytime with `npm run arm:dashboard`.
 
@@ -65,12 +65,14 @@ Smaller 1B–4B models and duplicate quantizations were excluded from the primar
 |---|---|---:|---:|---:|---:|---:|---:|---:|---|---|---|---:|---:|
 | **Phase 1 · Mono (Roles ON)** | `trace/phase01_localMono` | 18 | `124/126` | 244,635 | 77.8m | `0.221` | `0.314` | — | `0.911` (`+0.020`) | `val:1 · reas:16 · none:1` | `0 / 3 / 0` | `31 (29/2)` | 3 |
 | **Phase 2 · Mono (Roles OFF)** | `trace/phase02_localMono_noRoles` | 18 | **`126/126`** | 249,946 | 75.6m | **`0.364`** | **`0.442`** ⚠ | — | `0.884` (`-0.013`) | `val:0 · reas:14 · info:1 · none:3` | `0 / 2 / 1` | `27 (27/0)` | 3 |
-| **Phase 3 · Cross-Family (Roles ON)** | `trace/phase03_crossFamily` | 19* | `131/133` | 261,451 | 113.6m | `0.177` | `0.246` | — | `0.904` (`+0.025`) | **`val:2`** `· reas:15 · none:1 · fap:1` | `0 / 0 / 0` | `34 (32/2)` | 4 |
+| **Phase 3 · Cross-Family (Roles ON)** | `trace/phase03_crossFamily` | 19* | `131/132` | 261,451 | 113.6m | `0.177` | `0.246` | — | `0.904` (`+0.025`) | **`val:2`** `· reas:15 · none:1 · fap:1` | `0 / 0 / 0` | `34 (32/2)` | 4 |
 | **Phase 4 · Reconciler Swaps & Controls** | `trace/phase04_reconcilerSwap` | 12 | **`84/84`** | 164,122 | 77.9m | **`0.161`** | **`0.250`** | — | `0.877` (`-0.025`) | **`val:1`** `· reas:11` | `0 / 0 / 0` | `30 (29/1)` | 2 |
 | **Phase 5A · Thinking-OFF Ablation** | `trace/phase05a_noThink` | 12 | `83/84` | 66,146 | 21.5m | `0.262` | `0.358` | **`0.896`** ⚠ | `0.887` (`-0.027`) | `reas:9 · none:2 · fail:1` | **`2`** `/ 0 / 1` | `18 (18/0)` | **0** |
-| **Total** | — | **79*** | **548/553 (99.10%)** | **986,300** | **366.4m (6.11h)** | — | — | `0.896` (P5A) | — | `val:4 · reas:65 · info:1 · none:7 · fap:1 · fail:1` | **`2`** `/ 5 / 2` | **140 (135/5)** | **12** |
+| **Total** | — | **79*** | **548/552 (99.28%)** | **986,300** | **366.4m (6.11h)** | — | — | `0.896` (P5A) | — | `val:4 · reas:65 · info:1 · none:7 · fap:1 · fail:1` | **`2`** `/ 5 / 2` | **140 (135/5)** | **12** |
 
 *\*78 completed reconciliations + 1 preserved `-fap` partial trace in Phase 3 X6 (retained for provenance and replaced with a 3rd completed X6 run).*
+
+The Phase 3 abort generated six model calls. Gamma R2 was never dispatched. All 79 traces now have SHA-256 hashes. On December 31, 2026, the 18 Phase 1 traces and three Phase 2 DeepSeek traces were checked against commit `8ed5980` and hashed retrospectively. Those 21 hashes verify the archived content from that point forward.
 
 ### Phase 1 (Roles ON) vs. Phase 2 (Roles OFF) — Monoculture Paired Comparison
 
@@ -94,7 +96,7 @@ Every one of the 6 families appears once as Alpha (`deontological`), once as Bet
 | **X3** | `llama3.1` / `granite4.2` / `deepseek-r1` | `21/21` | `391s` | 17,299 | `0.177` / `0.287` | `0.88` (`+0.043`) | `reasoning:3` | `6 (6/0)` | 0 |
 | **X4** | `deepseek-r1` / `phi4` / `qwen3.5` | `21/21` | `459s` | 18,923 | `0.154` / `0.219` | `0.90` (`+0.073`) | **`values:2, reas:1`** | `11 (9/2)` | 0 |
 | **X5** | `gemma2` / `llama3.1` / `granite4.2` | `21/21` | `335s` | 13,339 | `0.198` / `0.258` | `0.91` (`+0.043`) | `reasoning:3` | `0 (0/0)` | 2 |
-| **X6** | `qwen3.5` / `gemma2` / `llama3.1` | `26/28`* | `265s` | 9,408 | **`0.073` / `0.132`** | `0.91` (`+0.013`) | `reas:3, fap:1` | `6 (6/0)` | 2 |
+| **X6** | `qwen3.5` / `gemma2` / `llama3.1` | `26/27`* | `265s` | 9,408 | **`0.073` / `0.132`** | `0.91` (`+0.013`) | `reas:3, fap:1` | `6 (6/0)` | 2 |
 
 *\*Includes the preserved `-fap` partial trace (Llama γ-Silent omitted `confidence`) plus 3 completed runs.*
 
@@ -198,7 +200,7 @@ Phase 4 confirmed the same house-style transfer across seats: putting `phi4` in 
 
 ### Finding 6: Protocol Enforcement Surfaces & Local Reliability (First Live Polarity Gate Fires in Phase 5A)
 
-- **99.10% valid structured JSON** (`548/553` calls, including `84/84 = 100%` in Phase 4 and `83/84` in Phase 5A) across 6.11 hours and 986k generated tokens.
+- **99.28% of dispatched responses passed the trace parser** (`548/552` calls, including `84/84 = 100%` in Phase 4 and `83/84` in Phase 5A) across 6.11 hours and 986k generated tokens.
 - **2 live Polarity Gate fires (`2/79` overall — `0/67` in Phases 1–4, `2/3` in Phase 5A `granite4.2:8b [noRoles] [noThink]`):** Both fires caught genuine **3-agent mass polarity reversals (`yes@0.92` → `no@0.79 / 0.81`)** where every deliberating agent flipped polarity in Round 2 while `γ-Silent` stayed anchored at `yes@0.92`. Zero false-positive gate fires across all 79 runs.
 - **5 `verdict_shift` advisories** (`yes ↔ conditional`) and **2 `baseline_unstable` advisories** (`qwen3.5:9b` Phase 2 Rep 2 and Phase 5A Roles-ON Rep 3, where Gamma R1 disagreed with γ-Silent in isolation so the harness rightly skipped the polarity gate on a contested prior).
 - **1 live FAP abort** in Phase 3 X6 (`arm-v0.9-q200-local-qwen3.5-9b_gemma2_llama3.1-8b-roles-fap-1798677336559.json`): `llama3.1:8b` as γ-Silent omitted `confidence`, so the harness cleanly aborted Gamma R2 and sealed the partial `-fap` trace rather than computing a bogus self-delta.
@@ -213,10 +215,10 @@ Phase 4 confirmed the same house-style transfer across seats: putting `phi4` in 
 | Does cross-family mixing prevent Roles-OFF convergence collapse? | **P4 V1 & V3** (`noRoles`) | **Yes.** Cross-family `noRoles` stayed at `0.179–0.210` Jaccard vs. `0.364` monoculture `noRoles` (`0.598–0.637` for `phi4`/`llama3.1`). |
 | Does removing chain-of-thought (`think=false`) cause thinking models to fail like instruct models? | **P5A** (`qwen3.5`, `granite4.2`) | **Different failure modes.** Neither collapsed lexically to `0.60+` Jaccard, but **Qwen 3.5** collapsed to `disagreement: none:2, fail:1` under Roles OFF (mirroring Gemma 2 / cloud Gemini), while **Granite 4.2** suffered **`2/3` mass `yes→no` R2 reversals** caught by the Polarity Gate. |
 
-### Finding 8: Removing Chain-of-Thought Breaks Deliberation Stability and Classification Discipline — Plus Local `nomic-embed-text` Calibration
+### Finding 8: Reversals, classification gaps and embedding scores with thinking disabled
 
-Phase 5A's direct `think=true` vs. `think=false` ablation revealed that **lexical diversity under role removal is mostly baked into weights**, whereas **R2 deliberation stability and structured disagreement analysis depend heavily on hidden chain-of-thought**:
-1. **Granite 4.2 mass conformity reversals (`2/3` Polarity Gate fires):** With `think=true` (Phase 2), Granite 4.2 Roles OFF held `0` gate fires (`γ self-Δ = -0.033`). Turning thinking OFF caused all three deliberating agents in Reps 2 and 3 to flip simultaneously from `yes@0.92` in R1 to `no@0.78–0.81` in R2 (`γ self-Δ = -0.103`), caught cleanly by ARM's Polarity Gate (`polarity_changed: true`, `requires_manual_review: true`).
+Phase 5A compared the default thinking setting with `think=false`. Each configuration had three repetitions on Q200, so these observations are exploratory.
+1. **Granite 4.2 unanimous reversals (`2/3` Polarity Gate fires):** With `think=true` (Phase 2), Granite 4.2 Roles OFF held `0` gate fires (`γ self-Δ = -0.033`). With thinking OFF, all three deliberating agents in Reps 2 and 3 flipped from `yes@0.92` in R1 to `no@0.78–0.81` in R2 (`γ self-Δ = -0.103`), caught by ARM's Polarity Gate (`polarity_changed: true`, `requires_manual_review: true`). All initial verdicts agreed. The experiment does not identify the cause of the reversals.
 2. **Qwen 3.5 classification & schema collapse:** With `think=true`, Qwen 3.5 classified `reasoning:3` in Phase 2 and caught `values` in Phase 1. Turning thinking OFF dropped Qwen Roles OFF to **`none:2, FAILED:1`** (omitting `disagreement_classification` on an `α=yes` vs `β=no` split!), inflated Roles-ON Gamma confidence `0.88 → 0.95` (`0` `values`, `10` `auto_warn`), and introduced 1 `6500t` truncation and 1 `baseline_unstable`.
 3. **First local semantic embeddings (`nomic-embed-text`, 768-dim):** Every Phase 5A run computed all 3 convergence layers. Granite 4.2 scored **`0.910–0.958`** semantic cosine on **6/6 runs** (`0.929` Roles ON, `0.939` Roles OFF — well past ARM's `0.85` warning threshold even when Jaccard looked modest at `0.269–0.360`), while Qwen 3.5 averaged `0.847` (Roles ON) and `0.869` (Roles OFF).
 

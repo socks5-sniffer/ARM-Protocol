@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
+import { sealTrace } from "./scripts/trace-io.mjs";
 
 // Dev-mode trace auto-save middleware — mirrors POST /api/save-trace in server.js
 // so local `npm run dev` sessions automatically persist run traces to trace/.
@@ -48,8 +49,8 @@ function devSaveTrace() {
             res.end(JSON.stringify({ error: "Invalid JSON body" }));
             return;
           }
-          const { filename, trace } = body;
-          if (!filename || !trace || typeof trace !== "object") {
+          const { filename, trace } = body ?? {};
+          if (typeof filename !== "string" || !filename || !trace || typeof trace !== "object" || Array.isArray(trace)) {
             res.statusCode = 400;
             res.setHeader("Content-Type", "application/json");
             res.end(JSON.stringify({ error: "Missing filename or trace" }));
@@ -65,7 +66,7 @@ function devSaveTrace() {
           if (!fs.existsSync(traceDir)) fs.mkdirSync(traceDir, { recursive: true });
           const dest = path.join(traceDir, safe);
           try {
-            fs.writeFileSync(dest, JSON.stringify(trace, null, 2), { encoding: "utf8", flag: "wx" });
+            fs.writeFileSync(dest, JSON.stringify(sealTrace(trace), null, 2), { encoding: "utf8", flag: "wx" });
             console.log(`[ARM] trace saved → trace/${safe}`);
             res.statusCode = 200;
             res.setHeader("Content-Type", "application/json");
