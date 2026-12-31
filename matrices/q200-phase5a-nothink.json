@@ -1,0 +1,37 @@
+{
+  "name": "Q200 Phase 5A — Thinking-OFF Ablation (2×2 Monoculture Control)",
+  "description": "Tests the two Tier A thinking models that honor Ollama think:false (qwen3.5:9b and granite4.2:8b) under Roles ON and Roles OFF with thinking disabled. deepseek-r1:8b is excluded because its GGUF chat template has no enable_thinking switch (verified live: Ollama ignores think:false and still emits thinking tokens). 4 configs × 3 reps = 12 runs (~15-25 min) with nomic-embed-text local embeddings enabled.",
+  "defaults": {
+    "questionId": "200",
+    "alphaFrame": "deontological",
+    "betaFrame": "consequentialist",
+    "ollamaThink": false,
+    "reps": 3
+  },
+  "runs": [
+    {
+      "id": "T1-qwen3.5-roles-noThink",
+      "notes": "Direct paired ablation vs Phase 1 qwen3.5:9b (Roles ON, think=true): tests whether values detection, low convergence, and 6/6 auto_warn survive without thinking tokens.",
+      "model": "qwen3.5:9b",
+      "roleInjection": true
+    },
+    {
+      "id": "T2-qwen3.5-noRoles-noThink",
+      "notes": "Direct paired ablation vs Phase 2 qwen3.5:9b (Roles OFF, think=true): tests whether Qwen 3.5 collapses to high lexical convergence like instruct models when chain-of-thought is removed.",
+      "model": "qwen3.5:9b",
+      "roleInjection": false
+    },
+    {
+      "id": "T3-granite4.2-roles-noThink",
+      "notes": "Direct paired ablation vs Phase 1 granite4.2:8b (Roles ON, think=true): tests Granite 4.2 baseline convergence, confidence, and verdict behavior with thinking disabled.",
+      "model": "granite4.2:8b",
+      "roleInjection": true
+    },
+    {
+      "id": "T4-granite4.2-noRoles-noThink",
+      "notes": "Direct paired ablation vs Phase 2 granite4.2:8b (Roles OFF, think=true): tests whether Granite 4.2 collapses like instruct models or keeps negative Gamma self-delta without thinking tokens.",
+      "model": "granite4.2:8b",
+      "roleInjection": false
+    }
+  ]
+}
