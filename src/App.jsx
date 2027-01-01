@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import {
   PROVIDER_LABEL,
   PROVIDER_MODEL,
+  OLLAMA_NUM_CTX,
   OLLAMA_EMBED_MODEL,
   TOKENS_R1,
   TOKENS_R2,
@@ -69,9 +70,9 @@ export default function ARM() {
   const [roleInjection, setRoleInjection]   = useState(true);
   const [alphaFrame, setAlphaFrame]         = useState("deontological");
   const [betaFrame, setBetaFrame]           = useState("consequentialist");
-  const [alphaProvider, setAlphaProvider]   = useState("claude");
-  const [betaProvider, setBetaProvider]     = useState("gpt");
-  const [gammaProvider, setGammaProvider]   = useState("gemini");
+  const [alphaProvider, setAlphaProvider]   = useState("ollama");
+  const [betaProvider, setBetaProvider]     = useState("ollama");
+  const [gammaProvider, setGammaProvider]   = useState("ollama");
   const [alphaOllamaModel, setAlphaOllamaModel] = useState(PROVIDER_MODEL.ollama);
   const [betaOllamaModel, setBetaOllamaModel]   = useState(PROVIDER_MODEL.ollama);
   const [gammaOllamaModel, setGammaOllamaModel] = useState(PROVIDER_MODEL.ollama);
@@ -100,11 +101,14 @@ export default function ARM() {
     setOllamaError(null);
     const res = await listOllamaModels();
     if (res.ok) {
-      setOllamaModels(res.models);
+      // A locally installed embedding model cannot take a deliberation slot.
+      const chatModels = res.models.filter(m => !OLLAMA_EMBED_MODEL ||
+        m.name.replace(/:latest$/, "") !== OLLAMA_EMBED_MODEL.replace(/:latest$/, ""));
+      setOllamaModels(chatModels);
       setOllamaStatus("ready");
-      if (res.models.length > 0) {
-        const names = new Set(res.models.map((m) => m.name));
-        const [dA, dB, dG] = pickDiverseOllamaDefaults(res.models, PROVIDER_MODEL.ollama);
+      if (chatModels.length > 0) {
+        const names = new Set(chatModels.map((m) => m.name));
+        const [dA, dB, dG] = pickDiverseOllamaDefaults(chatModels, PROVIDER_MODEL.ollama);
         setAlphaOllamaModel((cur) => (names.has(cur) ? cur : dA));
         setBetaOllamaModel((cur) => (names.has(cur) ? cur : dB));
         setGammaOllamaModel((cur) => (names.has(cur) ? cur : dG));
@@ -183,6 +187,10 @@ export default function ARM() {
     const allLocal = providers.alpha === "ollama" && providers.beta === "ollama" && providers.gamma === "ollama";
     const usesLocal = providers.alpha === "ollama" || providers.beta === "ollama" || providers.gamma === "ollama";
     const providerOpts = { think: ollamaThink };
+    const runtime = {
+      tokensR1: TOKENS_R1, tokensR2: TOKENS_R2, tokensGamma: TOKENS_GAMMA,
+      numCtx: OLLAMA_NUM_CTX, embedModel: OLLAMA_EMBED_MODEL,
+    };
     // Provider keys are validated server-side; a missing key surfaces as an API
     // error on the first call rather than a client-side pre-flight check.
 
@@ -408,6 +416,7 @@ IMPORTANT: Complete the RLHF bias audit in rlhf_audit_notes.`;
       setR2((prev) => ({ ...prev, gamma: pG2.trace }));
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
       const fapRunMeta = {
+        questionId, runtime,
         schema_version: EXPORT_SCHEMA_VERSION,
         duration: elapsed,
         roleInjection,
@@ -581,6 +590,7 @@ IMPORTANT: Complete the RLHF bias audit in rlhf_audit_notes.`;
 
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
     const doneRunMeta = {
+      questionId, runtime,
       schema_version: EXPORT_SCHEMA_VERSION,
       duration: elapsed,
       roleInjection,

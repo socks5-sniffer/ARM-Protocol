@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import "dotenv/config";
 import express from "express";
+import { sealTrace } from "./scripts/trace-io.mjs";
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
@@ -484,8 +485,8 @@ app.post("/api/save-trace", (req, res) => {
     return res.status(400).json({ error: "Invalid JSON body" });
   }
 
-  const { filename, trace } = body;
-  if (!filename || !trace || typeof trace !== "object") {
+  const { filename, trace } = body ?? {};
+  if (typeof filename !== "string" || !filename || !trace || typeof trace !== "object" || Array.isArray(trace)) {
     return res.status(400).json({ error: "Missing filename or trace" });
   }
 
@@ -500,7 +501,7 @@ app.post("/api/save-trace", (req, res) => {
     // Exclusive create ("wx"): auto-saved filenames are timestamped and unique,
     // so a collision means a replay or a name clash — refuse rather than let a
     // shared-token holder silently overwrite an existing research trace.
-    fs.writeFileSync(dest, JSON.stringify(trace, null, 2), { encoding: "utf8", flag: "wx" });
+    fs.writeFileSync(dest, JSON.stringify(sealTrace(trace), null, 2), { encoding: "utf8", flag: "wx" });
     console.log(`[ARM] trace saved → trace/${safe}`);
     res.json({ ok: true, saved: `trace/${safe}` });
   } catch (err) {

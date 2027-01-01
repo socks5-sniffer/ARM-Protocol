@@ -24,7 +24,8 @@
 //   node scripts/arm-run.mjs --matrix matrices/q200-phase3-crossfamily.json --dry-run
 
 import "dotenv/config";
-import crypto from "crypto";
+import { configSignature, countExistingRuns } from "./arm-resume.mjs";
+import { sealTrace } from "./trace-io.mjs";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -100,7 +101,7 @@ Options:
   --think / --no-think    Enable or disable Ollama thinking mode (default: --think)
   --out <dir>             Output directory for traces (default: trace)
   --matrix <file.json>    Run a batch matrix JSON file
-  --resume                Skip reps that already have completed traces in --out
+  --resume                Skip completed reps matching question, panel and budgets in --out
   --dry-run               Run pre-flight checks and print plan without calling models
   --tokens-r1 <N>         Override R1 token budget (default from .env: ${TOKENS_R1})
   --tokens-r2 <N>         Override R2 token budget (default from .env: ${TOKENS_R2})
@@ -352,6 +353,7 @@ async function callProviderNode(provider, model, systemPrompt, userMessage, maxT
   }
 
   // Gemini
+  if (provider !== "gemini") throw new Error(`Unsupported provider: ${provider}`);
   const apiKey = process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
   const genAI = new GoogleGenerativeAI(apiKey);
   const gModel = genAI.getGenerativeModel({
@@ -427,7 +429,9 @@ async function preflightCheck(jobs, runtimeOpts) {
       else cloudProviders.add(job.providers[slot]);
     }
   }
-  if (runtimeOpts.embedModel) localModels.add(runtimeOpts.embedModel);
+  if (runtimeOpts.embedModel && jobs.some(job => Object.values(job.providers).every(p => p === "ollama"))) {
+    localModels.add(runtimeOpts.embedModel);
+  }
 
   // Cloud key check
   const missingKeys = [];
@@ -467,53 +471,9 @@ async function preflightCheck(jobs, runtimeOpts) {
   }
 }
 
-// ─── Resume support ──────────────────────────────────────────────────────────
-function configSignature({ questionId, providers, models, roleInjection, frames, ollamaThink }) {
-  const usesLocal = Object.values(providers).includes("ollama");
-  return JSON.stringify({
-    q: String(questionId),
-    providers: { alpha: providers.alpha, beta: providers.beta, gamma: providers.gamma },
-    models: { alpha: models.alpha, beta: models.beta, gamma: models.gamma },
-    roleInjection: Boolean(roleInjection),
-    frames: { alpha: frames.alpha, beta: frames.beta },
-    ...(usesLocal ? { ollamaThink: Boolean(ollamaThink) } : {}),
-  });
-}
-
-function countExistingRuns(outDir) {
-  const counts = new Map();
-  if (!fs.existsSync(outDir)) return counts;
-  for (const file of fs.readdirSync(outDir)) {
-    if (!file.endsWith(".json") || file.includes("-fap-")) continue;
-    try {
-      const d = JSON.parse(fs.readFileSync(path.join(outDir, file), "utf8"));
-      const rm = d.runMeta || {};
-      const m = d.models || rm.models || {};
-      const p = d.providers || rm.providers || {};
-      const qMatch = file.match(/-q([a-zA-Z0-9]+)-/);
-      const qId = qMatch ? qMatch[1] : "200";
-      const frames = rm.frames || (rm.roleInjection ? { alpha: "deontological", beta: "consequentialist" } : { alpha: "independent", beta: "independent" });
-      const sig = configSignature({
-        questionId: qId,
-        providers: p,
-        models: m,
-        roleInjection: rm.roleInjection,
-        frames,
-        ollamaThink: rm.ollamaThink !== false,
-      });
-      counts.set(sig, (counts.get(sig) || 0) + 1);
-    } catch {
-      /* ignore unreadable/non-trace JSON */
-    }
-  }
-  return counts;
-}
-
 // ─── Seal & save trace (matches src/lib/exportTrace.js + server.js) ──────────
 function sealAndSaveTrace(payload, outDir, filename) {
-  const jsonStr = JSON.stringify(payload, null, 2);
-  const export_integrity_hash = crypto.createHash("sha256").update(jsonStr, "utf8").digest("hex");
-  const sealed = { export_integrity_hash, ...payload };
+  const sealed = sealTrace(payload);
 
   if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
   let finalName = filename;
@@ -537,6 +497,8 @@ async function runSingleTrial(job, runtimeOpts, outDir) {
   const allLocal = providers.alpha === "ollama" && providers.beta === "ollama" && providers.gamma === "ollama";
   const usesLocal = providers.alpha === "ollama" || providers.beta === "ollama" || providers.gamma === "ollama";
   const callOpts = { ...runtimeOpts, ollamaThink };
+  const { tokensR1, tokensR2, tokensGamma, numCtx, embedModel } = runtimeOpts;
+  const runtime = { tokensR1, tokensR2, tokensGamma, numCtx, embedModel };
   const log = (msg) => console.log(`  [${new Date().toLocaleTimeString()}] ${msg}`);
 
   // ── R1: Alpha, Beta, Gamma, γ-Silent (sequential isolation) ───────────────
@@ -650,6 +612,7 @@ async function runSingleTrial(job, runtimeOpts, outDir) {
     };
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
     const fapRunMeta = {
+      questionId, runtime,
       schema_version: EXPORT_SCHEMA_VERSION,
       duration: elapsed,
       roleInjection,
@@ -782,6 +745,7 @@ IMPORTANT: Complete the RLHF bias audit in rlhf_audit_notes.`;
 
   const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
   const doneRunMeta = {
+    questionId, runtime,
     schema_version: EXPORT_SCHEMA_VERSION,
     duration: elapsed,
     roleInjection,
@@ -908,7 +872,7 @@ async function main() {
   const existingCounts = opts.resume ? countExistingRuns(outDir) : new Map();
   let totalScheduled = 0;
   const planRows = jobs.map((job) => {
-    const sig = configSignature(job);
+    const sig = configSignature(job, runtimeOpts);
     const have = opts.resume ? (existingCounts.get(sig) || 0) : 0;
     const todo = Math.max(0, job.reps - have);
     totalScheduled += todo;

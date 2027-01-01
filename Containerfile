@@ -20,6 +20,7 @@ RUN npm ci --omit=dev
 
 COPY --from=build /opt/app-root/src/dist ./dist
 COPY --from=build /opt/app-root/src/server.js ./server.js
+COPY --from=build /opt/app-root/src/scripts/trace-io.mjs ./scripts/trace-io.mjs
 
 EXPOSE 8080
 CMD ["npm", "start"]

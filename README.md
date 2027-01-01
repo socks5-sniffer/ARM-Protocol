@@ -62,7 +62,8 @@ Gamma R2 produces the master output:
 
 ### Prerequisites
 - Node.js
-- An Anthropic API key (Claude) — required
+- Ollama with a chat model installed for local runs
+- An Anthropic API key (Claude) — optional, for Claude runs
 - An OpenAI API key (`gpt-5.5-2026-04-23`) — optional, for cross-model runs
 - A Google Gemini API key (Gemini 3.5 Flash) — optional, for cross-model runs
 
@@ -79,9 +80,11 @@ Create a `.env` file from the provided template (see `SECURITY.md` for key handl
 cp .env.example .env
 ```
 
-Then fill in your keys:
+The UI and both C1/C2 runners start with Ollama. Start Ollama with a local chat model installed and select the desired tags. For example, run `npm run arm -- q200 phi4:latest --runs 1` for a headless trial. Local panels need no cloud keys. The `--resume` option matches the full question and generation settings. It skips counting legacy files that lack those settings.
+
+For cloud panels, configure the providers you select. Mixed local/cloud panels use OpenAI for embeddings when available.
 ```bash
-ANTHROPIC_API_KEY=your_anthropic_key   # required
+ANTHROPIC_API_KEY=your_anthropic_key   # optional — needed for Claude agent role
 OPENAI_API_KEY=your_openai_key         # optional — needed for GPT agent role
 GOOGLE_API_KEY=your_google_key          # optional — needed for Gemini agent role
 ```
@@ -90,6 +93,10 @@ Start the development server:
 ```bash
 npm run dev
 ```
+
+### Phase 5B · Granite reversal experiment
+
+See the [Phase 5B protocol and run instructions](experiments/phase5b/README.md). Run `npm run phase5b` to start or resume the local Q200 study. Use `npm run phase5b:report` to inspect saved results offline. The experiment keeps its own checkpoints and does not update the Q200 dashboard.
 
 ### Token Budget (current defaults)
 
