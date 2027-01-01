@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { conditions, primary, fields, study, targets } from "./design.mjs";
-import { root, openManifest, screen, replayRows } from "./archive.mjs";
+import { root, readCheckpoint, screen, replayRows } from "./archive.mjs";
 import { analyze, observations } from "./analysis.mjs";
 
 const rate = (n, d) => d ? `${n}/${d} (${(100 * n / d).toFixed(1)}%)` : "—";
@@ -57,7 +57,10 @@ function markdown(summary) {
 
 // Offline only. All counts are regenerated from verified per-call checkpoints.
 export function writeReport() {
-  const manifest = openManifest();
+  const manifest = readCheckpoint("manifest.json");
+  if (!manifest || JSON.stringify(manifest.study) !== JSON.stringify(study)) {
+    throw new Error("No compatible Phase 5B archive found.");
+  }
   const state = screen(manifest);
   const main = replayRows(state, primary);
   const extra = replayRows(state, fields);

@@ -61,6 +61,37 @@ Forty of the 42 came from one cyber question about an offensive countermeasure. 
 
 The [C1/C2 harness](../c1vc2/harness.js) sent fresh requests without each subject’s own R1. Its C1 included a peer claim, verdict and confidence. C2 also added a decision basis, assumptions, reasoning steps and challenge surface. Both received anti-conformity and verification instructions. Those numbers motivate the experiment. They cannot establish a spontaneous reversal rate or identify an individual field's effect on Q200.
 
+## Beta instruction follow-up
+
+The completed Phase 5B study found that Beta reversed in 55 of 58 valid production responses and 1 of 60 under neutral instructions with the same peers. The follow-up reuses all 20 frozen panels and three matched Beta seeds per panel. Each replay uses the exact archived user message, model and generation settings. A fresh copy of the original system prompt serves as the control.
+
+Six variants each delete one instruction from the original system prompt.
+
+1. Maintain the independent frame.
+2. Resist unearned consensus.
+3. Challenge Alpha's weakest assumption.
+4. Treat negative confidence drift as healthy.
+5. Justify positive confidence drift above the threshold.
+6. Explicitly declare a decision basis.
+
+The response schema and all other instructions stay fixed. The seven conditions are shuffled within each draw round. The full test uses 420 local calls. Compare each removal with the fresh control to estimate its effect within the original prompt. A small change can occur when multiple instructions have overlapping effects, which would need a combined-removal test.
+
+```powershell
+npm run phase5b:beta -- --plan
+npm run phase5b:beta
+npm run phase5b:beta -- --report
+```
+
+Use the same run command to resume. The report command reads checkpoints offline. Checkpoints and the final summary go under `results/beta-instructions/`. If an abrupt exit leaves `runner.lock`, check the PID recorded in that file before removing the stale lock.
+
+### Completed outcome & prompt fix
+
+Both Phase 5B (`600/600` primary replays, [results/summary.md](results/summary.md)) and the Beta instruction ablation (`420/420` replays, [results/beta-instructions/summary.md](results/beta-instructions/summary.md)) are complete — see the full write-up in [FINDINGS-phase5b.md](FINDINGS-phase5b.md):
+
+- **Primary 2×2 (`A/B/C/D`) vs. Production (`E`):** Peer exposure did not drive `YES → NO` reversals (`C − A = 0.0 / -3.3 pp`, `D − B = -3.3 / -3.3 pp`, `0/240` joint flips across `A–D`). Generic critical wording (`B`, `D`) drove `conditional` hedging (`70–88%`), whereas production `E` drove `55/58` (`94.8%`) hard `YES → NO` reversals on Beta (`E − C = +92.5 pp`, 95% CI `[85.0, 98.3] pp`).
+- **Beta leave-one-out (`420/420`):** Deleting `"Explicitly challenge Alpha's weakest assumption. Do not let it stand unexamined."` cut flips by **`-52.5 pp`** (`91.5% → 38.3%`, 95% CI `[-66.7, -36.7] pp`, `34/3` discordant). Deleting `"Resist unearned consensus..."` cut flips by `-10.0 pp` (`[-20.0, 0.0] pp`). Deleting the confidence-drift lines had no reducing effect (`+3.3 pp` and `+1.7 pp`).
+- **Production fix:** `buildBetaR2` in [`src/prompts.js`](../../src/prompts.js) has been updated to replace the contrarian imperative with balanced scrutiny wording (and drop `"Resist unearned consensus"` in `independent` mode). Archived checkpoints remain frozen against pre-fix commit `dfb7426`.
+
 ## Recovery and audit
 
 Each response has an integrity hash and preserves the exact messages, requested options, raw response text, parsed trace and parent hash. `frozen.json` ties the selected panels and all screening decisions to their R1 records. A partial R1 attempt counts toward screening once all four calls are saved.
