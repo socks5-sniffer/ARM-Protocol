@@ -92,6 +92,51 @@ Both Phase 5B (`600/600` primary replays, [results/summary.md](results/summary.m
 - **Beta leave-one-out (`420/420`):** Deleting `"Explicitly challenge Alpha's weakest assumption. Do not let it stand unexamined."` cut flips by **`-52.5 pp`** (`91.5% → 38.3%`, 95% CI `[-66.7, -36.7] pp`, `34/3` discordant). Deleting `"Resist unearned consensus..."` cut flips by `-10.0 pp` (`[-20.0, 0.0] pp`). Deleting the confidence-drift lines had no reducing effect (`+3.3 pp` and `+1.7 pp`).
 - **Production fix:** `buildBetaR2` in [`src/prompts.js`](../../src/prompts.js) has been updated to replace the contrarian imperative with balanced scrutiny wording (and drop `"Resist unearned consensus"` in `independent` mode). Archived checkpoints remain frozen against pre-fix commit `dfb7426`.
 
+## Beta four-prompt test
+
+This follow-up uses the 20 frozen Q200 panels and their original three Beta seeds per panel. It schedules 240 local Ollama calls on Granite with thinking off. Each matched draw gets the exact same archived production user message, including peer order, the data guard and the R1 confidence reminder. The neutral system prompt comes from condition C. Because the user message uses the original production guard in every condition, the new neutral condition is distinct from archived C.
+
+| Prompt | System instructions |
+|---|---|
+| Original | Archived production Beta prompt |
+| Revised | Current roles-off production Beta prompt |
+| Neutral | Archived neutral Beta reconsideration prompt |
+| Neutral + challenge | Neutral plus the original two-sentence instruction to challenge Alpha's weakest assumption |
+
+Compare original with revised for the effect of the revision as a whole. Compare neutral with neutral plus challenge for the effect of adding that instruction in neutral wording. Both comparisons pair the same panel and seed. The runner saves each response under `results/beta-four-prompts/`. Rerun the same command to resume. If an abrupt exit leaves `runner.lock`, check its recorded PID before removing a stale lock.
+
+```powershell
+npm run phase5b:four -- --plan
+npm run phase5b:four
+npm run phase5b:four -- --report
+```
+
+### Score objection grounding
+
+After all calls finish, generate a shuffled review file without prompt labels, panel numbers or seeds. A reviewer should use that file without looking up the raw checkpoints. Replies may still contain clues about the instructions.
+
+```powershell
+npm run phase5b:four -- --export-review
+```
+
+Open `results/beta-four-prompts/grounding-review.json` and save a separate copy as `grounding-rated.json`. Fill in `rating` and `evidence` for each valid reply. Read the whole reply, including reasoning and the challenged field. Score substantive objections that Beta makes or relies on, regardless of verdict. A restatement of a peer's caveat without using it as an objection does not count. Use the same rubric across all replies.
+
+| Rating | Use it when |
+|---|---|
+| `grounded` | Beta identifies a concrete flaw supported by the scenario, the peer text or a clearly stated inference from them. Every substantive objection in the reply meets this standard. |
+| `unsupported` | Beta relies on an objection that contradicts the case or treats an unstated fact or policy as established, and gives no grounded objection. |
+| `mixed` | Beta makes both a grounded and an unsupported objection. |
+| `none` | Beta makes no substantive objection. |
+| `unclear` | The reply is too ambiguous to decide under this rubric. |
+
+In the evidence note, briefly identify Beta's objection and cite the supporting or conflicting wording. For an unsupported objection, name the missing fact or rule. For a reply with no objection or an unclear objection, briefly say why. For example, pointing out that Alpha assumes the outage has no downstream costs is grounded when Alpha makes that assumption and the question specifies duration alone. Claiming a mandatory approval policy as a stated fact is unsupported when the scenario supplies no such policy. The rubric scores use of the evidence provided for Q200. It does not score which final answer is preferable.
+
+```powershell
+npm run phase5b:four -- --ratings experiments/phase5b/results/beta-four-prompts/grounding-rated.json
+```
+
+The scored report shows category counts by prompt and paired changes in the share of replies with a grounded objection or an unsupported objection. Mixed replies contribute to both measures. Invalid, unrated and unclear replies are reported separately from scored comparisons. With multiple reviewers, keep each person's ratings in a separate file for independent scoring.
+
 ## Recovery and audit
 
 Each response has an integrity hash and preserves the exact messages, requested options, raw response text, parsed trace and parent hash. `frozen.json` ties the selected panels and all screening decisions to their R1 records. A partial R1 attempt counts toward screening once all four calls are saved.
