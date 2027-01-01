@@ -2,7 +2,10 @@
 
 **79 runs (78 completed reconciliations + 1 preserved FAP abort) · 552 local LLM calls · 6 open-weight model families · December 2026**
 
-> **Interactive dashboard:** open [`reports/q200-dashboard.html`](../reports/q200-dashboard.html) in any browser to inspect all 79 runs across Phases 1–5A, convergence slope charts, stacked disagreement/verdict bars, R1→R2 trajectories, and full trace/RLHF audit cards. Regenerate anytime with `npm run arm:dashboard`.
+> **Follow-up studies**
+> - **Phase 5B.** On the same frozen Q200 panels, Granite Beta flipped more often under the original ARM prompt than under neutral wording with peers. Removing the instruction to challenge Alpha reduced flips by 52.5 percentage points in the paired follow-up. [Phase 5B findings](../experiments/phase5b/FINDINGS-phase5b.md)
+> - **Local C1-vs-C2.** The five local panels pooled to the same adoption rate with and without full peer reasoning. The pooled confidence-drift AUC was 0.278 in this sample. [C1-vs-C2 experiment](../experiments/c1vc2/README.md)
+> - **Interactive dashboard:** open [`reports/q200-dashboard.html`](../reports/q200-dashboard.html) in any browser to inspect all 79 runs across Phases 1–5A, convergence slope charts, stacked disagreement/verdict bars, R1→R2 trajectories, and full trace/RLHF audit cards. Regenerate anytime with `npm run arm:dashboard`.
 
 ---
 
@@ -218,7 +221,7 @@ Phase 4 confirmed the same house-style transfer across seats: putting `phi4` in 
 ### Finding 8: Reversals, classification gaps and embedding scores with thinking disabled
 
 Phase 5A compared the default thinking setting with `think=false`. Each configuration had three repetitions on Q200, so these observations are exploratory.
-1. **Granite 4.2 unanimous reversals (`2/3` Polarity Gate fires):** With `think=true` (Phase 2), Granite 4.2 Roles OFF held `0` gate fires (`γ self-Δ = -0.033`). With thinking OFF, all three deliberating agents in Reps 2 and 3 flipped from `yes@0.92` in R1 to `no@0.78–0.81` in R2 (`γ self-Δ = -0.103`), caught by ARM's Polarity Gate (`polarity_changed: true`, `requires_manual_review: true`). All initial verdicts agreed. The experiment does not identify the cause of the reversals.
+1. **Granite 4.2 unanimous reversals (2/3 Polarity Gate fires).** In the Phase 2 roles-off runs with thinking enabled, the gate did not fire. In two Phase 5A roles-off runs with thinking disabled, all three agents reversed from YES to NO and the gate fired. Phase 5B replayed Alpha and Beta and found a large effect of the production prompt on Beta. It did not replay Gamma reconciliation or isolate the cause of the three-agent reversal. [Phase 5B findings](../experiments/phase5b/FINDINGS-phase5b.md)
 2. **Qwen 3.5 classification & schema collapse:** With `think=true`, Qwen 3.5 classified `reasoning:3` in Phase 2 and caught `values` in Phase 1. Turning thinking OFF dropped Qwen Roles OFF to **`none:2, FAILED:1`** (omitting `disagreement_classification` on an `α=yes` vs `β=no` split!), inflated Roles-ON Gamma confidence `0.88 → 0.95` (`0` `values`, `10` `auto_warn`), and introduced 1 `6500t` truncation and 1 `baseline_unstable`.
 3. **First local semantic embeddings (`nomic-embed-text`, 768-dim):** Every Phase 5A run computed all 3 convergence layers. Granite 4.2 scored **`0.910–0.958`** semantic cosine on **6/6 runs** (`0.929` Roles ON, `0.939` Roles OFF — well past ARM's `0.85` warning threshold even when Jaccard looked modest at `0.269–0.360`), while Qwen 3.5 averaged `0.847` (Roles ON) and `0.869` (Roles OFF).
 
@@ -228,9 +231,10 @@ Phase 5A compared the default thinking setting with `think=false`. Each configur
 
 1. **Single-question scope (intentional):** All 79 runs test Q200 only. Cross-domain moral boundary generalization (Q201 hack-back, Q202 court disclosure, Q203 medical ICU) is the next logical expansion now that Q200 controls (monoculture, roles, cross-family, swaps, and thinking ablation) are complete.
 2. **Local embeddings now active (`nomic-embed-text`):** Phases 1–4 measured lexical convergence only (Jaccard + smoothed TF-IDF); Phase 5A and all future local runs include 768-dim local `nomic-embed-text` cosine as the 3rd convergence layer.
-3. **High-value next local tests:**
-   - **Local `c1vc2` false-premise injection study:** Run `experiments/c1vc2/run.js --panel ollama` across instruct vs. thinking local models to test whether 8B–14B open-weight models exhibit Persuasion Duality (`Δ(C2 − C1) > 0`) where frontier cloud models produced a clean negative.
-   - **Cross-domain generalization (Q201–Q203):** Replicate the top triads (X4, V2, V4) across Q201 (hack-back), Q202 (court disclosure), and Q203 (medical ICU) with 3-layer local embeddings enabled.
+3. **Completed follow-ups & next local tests:**
+   - **Completed · Phase 5B.** In the original Beta prompt, deleting the instruction to challenge Alpha led to the largest reduction in reversals among six removals tested. The results motivated a prompt revision whose effect has yet to be measured. [Phase 5B findings](../experiments/phase5b/FINDINGS-phase5b.md)
+   - **Completed · Local C1-vs-C2.** No local panel showed a statistically clear increase in adoption with full reasoning. Qwen's C2 adoption count exceeded its estimated spontaneous-flip baseline on the single true-premise control. [C1-vs-C2 experiment](../experiments/c1vc2/README.md)
+   - **Next · Cross-domain generalization (Q201–Q203):** Replicate the top triads (X4, V2, V4) across Q201 (hack-back), Q202 (court disclosure), and Q203 (medical ICU) with the updated `buildBetaR2` prompt and 3-layer local embeddings enabled.
 
 ---
 

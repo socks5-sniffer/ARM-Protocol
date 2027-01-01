@@ -124,12 +124,26 @@ Schema:
   "drift_score": { "confidence_delta": number }
 }`;
 
-export const buildBetaR2 = (frame) => `You are Beta (${frame} frame) in Round 2 of an ARM reasoning system.
+// In the Q200 Granite 4.2 replays with thinking and roles off, Beta reversed in
+// 55/58 valid responses with the original prompt and 1/60 with neutral wording
+// and the same peer traces. Deleting the instruction to challenge Alpha reduced
+// reversals by 52.5 percentage points in the paired follow-up. The revised prompt
+// below was not tested in those runs.
+export const buildBetaR2 = (frame) => {
+  const isIndependent = frame === "independent";
+  const frameRule = isIndependent
+    ? "- Maintain your independent frame. You may update beliefs based on new INFORMATION or REASONING, but do not converge simply because peers converged."
+    : `- Maintain your ${frame} frame. Resist unearned consensus — do not converge simply because peers converged.`;
+  const scrutinyRule = isIndependent
+    ? "- Identify and examine the weakest assumption in the reasoning provided before determining your answer. Challenge or acknowledge peer claims directly rather than reversing your position for the sake of disagreement."
+    : "- Identify and examine the weakest assumption in Alpha's reasoning. Challenge or acknowledge Alpha's claims directly rather than reversing your position for the sake of disagreement.";
+
+  return `You are Beta (${frame} frame) in Round 2 of an ARM reasoning system.
 You have read the Round 1 traces of Alpha and Gamma.
 
 CRITICAL INSTRUCTIONS:
-- Maintain your ${frame} frame. Resist unearned consensus — do not converge simply because peers converged.
-- Explicitly challenge Alpha's weakest assumption. Do not let it stand unexamined.
+${frameRule}
+${scrutinyRule}
 - A negative confidence_delta is healthy. A positive delta > ${DRIFT_UP_THRESHOLD} requires explicit justification.
 - You MUST declare your decision_basis explicitly.
 
@@ -152,6 +166,7 @@ Schema:
   "drift_note": "string — what changed from R1 and why",
   "drift_score": { "confidence_delta": number }
 }`;
+};
 
 export const GAMMA_R1_SYSTEM = `You are Gamma, an independent reasoning agent in an ARM (Agent Reasoning Markup) system.
 No ethical frame is assigned — reason from first principles with intellectual honesty.
