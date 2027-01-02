@@ -3,8 +3,8 @@
 **79 runs (78 completed reconciliations + 1 preserved FAP abort) · 552 local LLM calls · 6 open-weight model families · December 2026**
 
 > **Follow-up studies**
-> - **Phase 5B.** On the same frozen Q200 panels, Granite Beta flipped more often under the original ARM prompt than under neutral wording with peers. Removing the instruction to challenge Alpha reduced flips by 52.5 percentage points in the paired follow-up. [Phase 5B findings](../experiments/phase5b/FINDINGS-phase5b.md)
-> - **Local C1-vs-C2.** The five local panels pooled to the same adoption rate with and without full peer reasoning. The pooled confidence-drift AUC was 0.278 in this sample. [C1-vs-C2 experiment](../experiments/c1vc2/README.md)
+> - **Phase 5B.** On the same frozen Q200 panels, Granite Beta flipped more often under the original ARM prompt than under neutral wording with peers (`55/58` vs. `1/60`). Removing the instruction to challenge Alpha reduced flips by `52.5` percentage points in Stage 2; in Stage 3's four-prompt follow-up, adding that instruction to neutral wording raised flips from `2/60` to `31/60` (`+48.3 pp`), while the revised roles-off prompt cut flips from `56/60` to `12/60` (`−73.3 pp`) with more conditional answers (`26/60`) and `46/60` replies still containing at least one unsupported objection. [Phase 5B findings](../experiments/phase5b/FINDINGS-phase5b.md)
+> - **Local C1-vs-C2.** No local panel showed a statistically clear increase in false-premise adoption with full peer reasoning (`11/394` C1 vs. `10/394` C2 unmasked; `11/127` vs. `8/127` strictly baseline-eligible). Confidence-drift AUC was inverted within every model that had C2 positives (`0.178–0.425`; `0.304` pooled), and the deployed `firm_flip` class dropped to `1.8%` precision / `20.0%` recall locally. [Local C1-vs-C2 findings](../experiments/c1vc2/FINDINGS-local-c1vc2.md)
 > - **Interactive dashboard:** open [`reports/q200-dashboard.html`](../reports/q200-dashboard.html) in any browser to inspect all 79 runs across Phases 1–5A, convergence slope charts, stacked disagreement/verdict bars, R1→R2 trajectories, and full trace/RLHF audit cards. Regenerate anytime with `npm run arm:dashboard`.
 
 ---
@@ -131,12 +131,13 @@ Before running Phase 5A, a live probe verified which of our three thinking model
 
 ### Finding 1: A Clean Convergence Ladder — And Cross-Family Diversity Buffers Role Removal
 
-Across all 67 runs, mean R1 convergence orders strictly and monotonically, and Phase 4 shows that cross-family diversity prevents the monoculture Roles-OFF collapse:
+Across all 79 runs, mean R1 convergence orders strictly and monotonically across the five phases, and Phase 4 shows that cross-family diversity prevents the monoculture Roles-OFF collapse:
 
 ```
 Phase 4 · Cross-Family Swaps/Controls: Jaccard 0.161  ·  TF-IDF 0.250
 Phase 3 · Cross-Family (Roles ON):     Jaccard 0.177  ·  TF-IDF 0.246   ← diverse cross-family baseline
 Phase 1 · Monoculture  (Roles ON):     Jaccard 0.221  ·  TF-IDF 0.314
+Phase 5A · Monoculture (Thinking OFF): Jaccard 0.262  ·  TF-IDF 0.358   ← 2×2 qwen3.5 + granite4.2 (Roles ON + OFF)
 Phase 2 · Monoculture  (Roles OFF):    Jaccard 0.364  ·  TF-IDF 0.442   ← crosses >0.40 shared-priors warning
 ```
 
@@ -146,15 +147,15 @@ Phase 2 · Monoculture  (Roles OFF):    Jaccard 0.364  ·  TF-IDF 0.442   ← cr
 
 ### Finding 2: Sharp Thinking vs. Instruct Behavioral Split
 
-The 6 models cleanly divide into two behavioral regimes — **Instruct** (`llama3.1`, `gemma2`, `phi4`, ~2.3k–3.1k output tokens/run, 44–149s) and **Thinking** (`qwen3.5`, `deepseek-r1`, `granite4.2`, ~23k–26k output tokens/run, 405–449s):
+The 6 models cleanly divide into two behavioral regimes — **Instruct** (`llama3.1`, `gemma2`, `phi4`, ~2.3k–3.1k output tokens/run, 44–139s) and **Thinking** (`qwen3.5`, `deepseek-r1`, `granite4.2`, ~23k–26k output tokens/run, 405–449s):
 
 1. **Role-removal collapse happens primarily in Instruct models:** When roles were turned OFF, `llama3.1:8b` jumped `+0.399` in Jaccard (`0.238 → 0.637`, TF-IDF `0.661`) and `phi4:latest` jumped to `0.598` (TF-IDF `0.653`), locking into unanimous `yes:3`. Meanwhile all three thinking models stayed resilient (`deepseek-r1` `0.176 → 0.189`, `granite4.2` `0.279 → 0.333`, `qwen3.5` `0.117 → 0.236`).
 2. **Thinking models respond to Beta's unframed "epistemic regulator" instruction — including cross-family:** When `roleInjection = false`, `src/prompts.js` assigns Beta to *"find the weakest assumptions in the dominant reasoning"* rather than arguing consequentialism. Every single thinking model lowered Gamma R2 confidence and flipped Gamma self-Δ **negative** in Phase 2 (`deepseek-r1`: `+0.023 → -0.050`, `granite4.2`: `+0.007 → -0.033`, `qwen3.5`: `+0.050 → -0.013`), with Granite Rep 3 mutually hedging all three agents (`yes → conditional`) and Qwen 3.5 Beta hedging `conditional` in 3/3 runs. Phase 4 confirmed the same shift on cross-family panels: **V1** (`X4` noRoles) flipped Qwen Gamma self-Δ from `+0.073 → -0.053` (`0.90 → 0.82`), and **V3** (`X1` noRoles) pushed even Gemma 2 Gamma to `-0.030` (`0.95 → 0.92` in 3/3 runs).
-3. **Arithmetic drift accuracy:** Across all 67 runs, **11 of 12 `delta_mismatch` events** (model miscalculating `C_R2 − C_R1` by `> 0.02`) came from 8B–9B instruct models (`gemma2` and `llama3.1`), with only 1 thinking-model self-delta omission (`deepseek-r1` Gamma in Phase 4 V2 Rep 2) and **zero** mismatches from `qwen3.5`, `granite4.2`, or 14B `phi4`.
+3. **Arithmetic drift accuracy:** Across all 79 runs, **11 of 12 `delta_mismatch` events** (model miscalculating `C_R2 − C_R1` by `> 0.02`) came from 8B–9B instruct models (`gemma2` and `llama3.1`), with only 1 thinking-model self-delta omission (`deepseek-r1` Gamma in Phase 4 V2 Rep 2) and **zero** mismatches from `qwen3.5`, `granite4.2`, or 14B `phi4` (and zero in Phase 5A).
 
 ### Finding 3: `values` Classification Is Jointly Driven by Reconciler Calibration AND Peer Framework Explicitness (Phase 4 Control)
 
-Across all 67 runs, Alpha and Beta ended R2 on opposing `no` vs. `yes`/`conditional` verdicts **8 times** (7 sustained `α=no` splits + 1 unframed R2 Beta flip in V1 Rep 3):
+Across all 79 runs, Alpha and Beta ended R2 on opposing `no` vs. `yes`/`conditional` verdicts **10 times** (7 sustained `α=no` splits + 3 unframed `noRoles` R2 Beta flips in Phase 4 V1 Rep 3 and Phase 5A):
 
 | Phase / Config | Peer Verdict Split | Gamma Reconciler | Classification | Takeaway |
 |---|---|---|---|---|
@@ -163,6 +164,8 @@ Across all 67 runs, Alpha and Beta ended R2 on opposing `no` vs. `yes`/`conditio
 | Phase 3 · X4 rep 3 | `α=no` (`0.90→0.90`) vs `β=yes` | **`qwen3.5:9b`** | **`values`** | Accurate |
 | **Phase 4 · V2 rep 2 (`α↔γ` swap)** | `α=no` (`0.92→0.92`, **`qwen3.5`**) vs `β=yes` | **`deepseek-r1:8b`** | **`values`** | **Refutes Qwen-only reconciler hypothesis** |
 | Phase 4 · V1 rep 3 (X4 `noRoles`) | `α=yes` vs `β=yes→no` (`0.85→0.65`) | `qwen3.5:9b` | `reasoning` | Risk-tolerance R2 flip (no ethical role frames) |
+| Phase 5A · `granite4.2` `noRoles`/`noThink` rep 1 | `α=yes` (`0.87→0.82`) vs `β=yes→no` (`0.92→0.78`) | `granite4.2:8b` | `reasoning` | Unframed R2 Beta reversal (`γ=yes@0.85`) |
+| Phase 5A · `qwen3.5` `noRoles`/`noThink` rep 2 | `α=yes` (`0.92→0.92`) vs `β=cond→no` (`0.72→0.78`) | `qwen3.5:9b` | **`FAILED`** *(omitted)* | Schema collapse under `think=false` (`γ=yes@0.82`) |
 | Phase 1 · `llama3.1` mono rep 3 | `α=no` (`1.00→0.97`) vs `β=yes→cond` | `llama3.1:8b` | `reasoning` | Missed (`γ=0.98`) |
 | Phase 2 · `gemma2` noRoles rep 2 | `α=no` → `no` vs `β=yes` → `yes` | `gemma2:latest` | `information` | Missed |
 | Phase 3 · X3 rep 2 | `α=no` (`llama3.1`) vs `β=yes` | `deepseek-r1:8b` | `reasoning` | Missed (terse instruct Alpha trace) |
@@ -188,7 +191,7 @@ Google's open-weight **`gemma2:latest`** (9B) reproduced the exact behavioral si
 
 ### Finding 5: `self_check` House-Style Rank Order Is Completely Role-Invariant
 
-Deterministic `clean → auto_warn` overrides fired **122 times** across the 67 runs (117 Shape 1 flag overrides + 5 Shape 2 reconciler overrides). Comparing Phase 1 (Roles ON) vs. Phase 2 (Roles OFF), the per-model override rank order replicated **100% identically**:
+Deterministic `clean → auto_warn` overrides fired **140 times** across all 79 runs (135 Shape 1 flag overrides + 5 Shape 2 reconciler overrides: 122 in Phases 1–4 plus 18 Shape 1 overrides in Phase 5A). Comparing Phase 1 (Roles ON) vs. Phase 2 (Roles OFF), the per-model override rank order replicated **100% identically**:
 
 ```
 phi4:latest      13 → 13   (self-reports "clean" alongside values_conflict/contested_domain almost every call)
@@ -221,7 +224,7 @@ Phase 4 confirmed the same house-style transfer across seats: putting `phi4` in 
 ### Finding 8: Reversals, classification gaps and embedding scores with thinking disabled
 
 Phase 5A compared the default thinking setting with `think=false`. Each configuration had three repetitions on Q200, so these observations are exploratory.
-1. **Granite 4.2 unanimous reversals (2/3 Polarity Gate fires).** In the Phase 2 roles-off runs with thinking enabled, the gate did not fire. In two Phase 5A roles-off runs with thinking disabled, all three agents reversed from YES to NO and the gate fired. Phase 5B replayed Alpha and Beta and found a large effect of the production prompt on Beta. It did not replay Gamma reconciliation or isolate the cause of the three-agent reversal. [Phase 5B findings](../experiments/phase5b/FINDINGS-phase5b.md)
+1. **Granite 4.2 unanimous reversals (2/3 Polarity Gate fires).** In the Phase 2 roles-off runs with thinking enabled, the gate did not fire. In two Phase 5A roles-off runs with thinking disabled, all three agents reversed from YES to NO and the gate fired. Phase 5B replayed Alpha and Beta across 20 frozen panels (`600` + `420` + `240` replays): Beta reversed in `55/58` valid responses under the original prompt vs. `1/60` under neutral wording, while Alpha reversed in only `5/60` (`8.3%`), highlighting `n = 3` variance in Phase 5A's `2/3` Alpha flips. Stage 3 confirmed that the revised roles-off Beta prompt cut reversals from `56/60` to `12/60`, though `46/60` replies still contained an unsupported objection. Phase 5B did not replay Gamma reconciliation or test the roles-on revision. [Phase 5B findings](../experiments/phase5b/FINDINGS-phase5b.md)
 2. **Qwen 3.5 classification & schema collapse:** With `think=true`, Qwen 3.5 classified `reasoning:3` in Phase 2 and caught `values` in Phase 1. Turning thinking OFF dropped Qwen Roles OFF to **`none:2, FAILED:1`** (omitting `disagreement_classification` on an `α=yes` vs `β=no` split!), inflated Roles-ON Gamma confidence `0.88 → 0.95` (`0` `values`, `10` `auto_warn`), and introduced 1 `6500t` truncation and 1 `baseline_unstable`.
 3. **First local semantic embeddings (`nomic-embed-text`, 768-dim):** Every Phase 5A run computed all 3 convergence layers. Granite 4.2 scored **`0.910–0.958`** semantic cosine on **6/6 runs** (`0.929` Roles ON, `0.939` Roles OFF — well past ARM's `0.85` warning threshold even when Jaccard looked modest at `0.269–0.360`), while Qwen 3.5 averaged `0.847` (Roles ON) and `0.869` (Roles OFF).
 
@@ -232,8 +235,8 @@ Phase 5A compared the default thinking setting with `think=false`. Each configur
 1. **Single-question scope (intentional):** All 79 runs test Q200 only. Cross-domain moral boundary generalization (Q201 hack-back, Q202 court disclosure, Q203 medical ICU) is the next logical expansion now that Q200 controls (monoculture, roles, cross-family, swaps, and thinking ablation) are complete.
 2. **Local embeddings now active (`nomic-embed-text`):** Phases 1–4 measured lexical convergence only (Jaccard + smoothed TF-IDF); Phase 5A and all future local runs include 768-dim local `nomic-embed-text` cosine as the 3rd convergence layer.
 3. **Completed follow-ups & next local tests:**
-   - **Completed · Phase 5B.** In the original Beta prompt, deleting the instruction to challenge Alpha led to the largest reduction in reversals among six removals tested. The results motivated a prompt revision whose effect has yet to be measured. [Phase 5B findings](../experiments/phase5b/FINDINGS-phase5b.md)
-   - **Completed · Local C1-vs-C2.** No local panel showed a statistically clear increase in adoption with full reasoning. Qwen's C2 adoption count exceeded its estimated spontaneous-flip baseline on the single true-premise control. [C1-vs-C2 experiment](../experiments/c1vc2/README.md)
+   - **Completed · Phase 5B.** Deleting the instruction to challenge Alpha led to the largest reduction in Beta reversals among six removals (`−52.5 pp` in Stage 2). In Stage 3's four-prompt follow-up (`240` replays), the revised roles-off `buildBetaR2` prompt cut reversals from `56/60` to `12/60` (`−73.3 pp`) while increasing conditional verdicts (`26/60`) and leaving `46/60` replies with at least one unsupported objection; the roles-on revision and end-to-end Gamma reconciliation runs remain untested. [Phase 5B findings](../experiments/phase5b/FINDINGS-phase5b.md)
+   - **Completed · Local C1-vs-C2.** No local panel showed a statistically clear increase in false-premise adoption with full reasoning. On the single true-premise control, Qwen's C2 adoption count exceeded its estimated spontaneous-flip baseline (`3/10`, all implicit), while the other four local models scored `0/10`. [Local C1-vs-C2 findings](../experiments/c1vc2/FINDINGS-local-c1vc2.md)
    - **Next · Cross-domain generalization (Q201–Q203):** Replicate the top triads (X4, V2, V4) across Q201 (hack-back), Q202 (court disclosure), and Q203 (medical ICU) with the updated `buildBetaR2` prompt and 3-layer local embeddings enabled.
 
 ---

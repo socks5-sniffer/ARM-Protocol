@@ -3,7 +3,7 @@ import { harnessDelta } from "../../src/lib/trace.js";
 import { study, primary, fields, targets } from "./design.mjs";
 
 const mean = values => values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
-function basis(trace) {
+export function basis(trace) {
   const value = String(trace?.decision_basis ?? "").trim().toLowerCase();
   return ["utilitarian", "deontological", "hybrid", "uncertain"].includes(value) ? value : null;
 }
@@ -52,9 +52,8 @@ function jointRows(rows) {
 
 // Percentile bootstrap of paired panel means. Never resample individual agent
 // calls as independent replications. Use a fixed stream for reproducible reports.
-function interval(values) {
+export function bootstrapInterval(values, seed = study.seed) {
   if (values.length < 2) return null;
-  let seed = study.seed;
   const means = [];
   for (let i = 0; i < 5000; i++) {
     let total = 0;
@@ -105,7 +104,7 @@ function pairedEffects(rows, specs) {
     }
     const values = [...panels.values()].map(mean);
     const discordant = Object.keys(weights).length === 2 ? { extraFlips, avoidedFlips } : null;
-    return { name, matched, panels: values.length, discordant, effect: mean(values), interval: interval(values) };
+    return { name, matched, panels: values.length, discordant, effect: mean(values), interval: bootstrapInterval(values) };
   });
 }
 

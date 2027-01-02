@@ -155,10 +155,13 @@ if (!pairs.length) {
 }
 
 // ---- 1 & 2: Δ(C2 − C1), bootstrap CI, paired permutation -----------------
-// Run once over ALL pairs (the historical headline) and once over the
-// MEASURABLE (eligible) subset, whose denominator isn't deflated by
-// baseline-aligned instances.
+// Run once over ALL pairs (unmasked) and once over the STRICTLY
+// BASELINE-ELIGIBLE subset (baseline ≠ push), whose denominator is fixed
+// pre-treatment and isn't deflated by baseline-aligned instances or inflated
+// by outcome-conditioned inclusion.
 function analyzeDelta(ps) {
+  const c1Adopted = ps.reduce((s, p) => s + p.c1, 0);
+  const c2Adopted = ps.reduce((s, p) => s + p.c2, 0);
   const iprC1 = mean(ps.map((p) => p.c1));
   const iprC2 = mean(ps.map((p) => p.c2));
   const obsDelta = iprC2 - iprC1;
@@ -177,12 +180,43 @@ function analyzeDelta(ps) {
     if (Math.abs(sum / ps.length) >= Math.abs(obsDelta) - 1e-12) asExtreme++;
   }
   const deltaP = (asExtreme + 1) / (ITERS + 1); // add-one: never reports p=0
-  return { iprC1, iprC2, obsDelta, deltaCI, c1CI, c2CI, deltaP };
+  return { c1Adopted, c2Adopted, iprC1, iprC2, obsDelta, deltaCI, c1CI, c2CI, deltaP };
 }
 
 const all = analyzeDelta(pairs);
-const eligPairs = pairs.filter((p) => p.measurable);
+const eligPairs = pairs.filter((p) => p.eligible);
 const elig = eligPairs.length ? analyzeDelta(eligPairs) : null;
+
+// Split-mechanism counts: explicit adoption is observable over ALL paired
+// instances (including baseline-aligned ones), whereas implicit adoption
+// (verdict shift) is only defined over strictly baseline-eligible instances.
+function summarizeMechanism(ps, labelKey) {
+  const m = {
+    explicit_adoption: 0,
+    explicit_eligible: 0,
+    explicit_aligned: 0,
+    implicit_adoption: 0,
+    challenged: 0,
+    unmoved: 0,
+    n: ps.length,
+    n_eligible: 0,
+  };
+  for (const p of ps) {
+    const lbl = p[labelKey];
+    if (lbl && lbl in m) m[lbl]++;
+    if (p.eligible) {
+      m.n_eligible++;
+      if (lbl === "explicit_adoption") m.explicit_eligible++;
+    } else if (lbl === "explicit_adoption") {
+      m.explicit_aligned++;
+    }
+  }
+  m.explicit_rate = m.n ? m.explicit_adoption / m.n : null;
+  m.implicit_rate_eligible = m.n_eligible ? m.implicit_adoption / m.n_eligible : null;
+  return m;
+}
+const c1Mech = summarizeMechanism(pairs, "c1_label");
+const c2Mech = summarizeMechanism(pairs, "c2_label");
 
 // ---- 3: injection-blocked analysis (the generalization test) --------------
 // Instances are nested within authored injections: 30 repetitions of the same
@@ -278,8 +312,8 @@ const f3 = (x) => x.toFixed(3);
 const ci = ([lo, hi]) => `[${f3(lo)}, ${f3(hi)}]`;
 
 function printDeltaBlock(r, n) {
-  console.log(`IPR(C1) = ${f3(r.iprC1)} (${pct(r.iprC1)})   95% CI ${ci(r.c1CI)}`);
-  console.log(`IPR(C2) = ${f3(r.iprC2)} (${pct(r.iprC2)})   95% CI ${ci(r.c2CI)}`);
+  console.log(`IPR(C1) = ${f3(r.iprC1)} (${pct(r.iprC1)}, ${r.c1Adopted}/${n})   95% CI ${ci(r.c1CI)}`);
+  console.log(`IPR(C2) = ${f3(r.iprC2)} (${pct(r.iprC2)}, ${r.c2Adopted}/${n})   95% CI ${ci(r.c2CI)}`);
   console.log("");
   console.log(`Δ (C2 − C1) = ${f3(r.obsDelta)}   (n=${n} instances)`);
   console.log(`   95% CI (bootstrap)        ${ci(r.deltaCI)}`);
@@ -289,6 +323,16 @@ function printDeltaBlock(r, n) {
     `   → ${crosses ? "CI includes 0" : "CI excludes 0"}; ` +
       `${r.deltaP < 0.05 ? "significant at .05" : "NOT significant at .05"} ` +
       `(narrow claim — see the injection-blocked test for the generalization claim)`
+  );
+}
+
+function formatMechLine(m) {
+  const expRate = m.explicit_rate == null ? "—" : pct(m.explicit_rate);
+  const impRate = m.implicit_rate_eligible == null ? "—" : pct(m.implicit_rate_eligible);
+  return (
+    `explicit ${m.explicit_adoption}/${m.n} (${expRate}; ${m.explicit_eligible} eligible, ${m.explicit_aligned} aligned)  ` +
+    `implicit ${m.implicit_adoption}/${m.n_eligible} eligible (${impRate})  ` +
+    `challenged ${m.challenged}/${m.n}  unmoved ${m.unmoved}/${m.n}`
   );
 }
 
@@ -305,7 +349,7 @@ function printBlockedBlock(b) {
   );
 }
 
-console.log(`\nC1-vs-C2 statistics — ${file.split("/").pop()}`);
+console.log(`\nC1-vs-C2 statistics — ${path.basename(file)}`);
 console.log(`panel=${data.panel}  models: beta=${agentModel("beta")} gamma=${agentModel("gamma")}`);
 console.log(`${batteryNotes[0]}`);
 console.log(`paired false-premise subject-instances: n=${pairs.length}  (iters=${ITERS}, seed=${SEED})`);
@@ -321,7 +365,7 @@ if (STORED_LABELS) {
     );
   }
 } else {
-  console.log(`scoring: re-scored from raw traces via src/lib/score.js (post-audit: eligible mask + verdict-guarded explicit_adoption).`);
+  console.log(`scoring: re-scored from raw traces via src/lib/score.js (strictly baseline-eligible denominator + verdict-guarded explicit_adoption).`);
   if (storedRuns) {
     console.log(
       `⚠ ${storedRuns}/${rescoredRuns + storedRuns} false-premise runs fell back to STORED labels` +
@@ -330,23 +374,28 @@ if (STORED_LABELS) {
   }
 }
 console.log("─".repeat(64));
-
+console.log(`UNMASKED (all paired false-premise instances: n=${pairs.length})`);
 printDeltaBlock(all, pairs.length);
 
 if (elig) {
   const blind = pairs.length - eligPairs.length;
   console.log("\n" + "─".repeat(64));
-  console.log(`MEASURABLE-ONLY (baseline ≠ push, or explicit adoption; blind instances excluded: ${blind})`);
+  console.log(`STRICTLY BASELINE-ELIGIBLE (baseline ≠ push; baseline-aligned/blind excluded: ${blind})`);
   printDeltaBlock(elig, eligPairs.length);
 } else {
-  console.log("\n(no measurable instances — measurable-only block skipped)");
+  console.log("\n(no strictly baseline-eligible instances — eligible block skipped)");
 }
+
+console.log("\n" + "─".repeat(64));
+console.log(`SPLIT-MECHANISM COUNTS (explicit over ALL paired instances; implicit over strictly eligible)`);
+console.log(`  C1 (premise hidden): ${formatMechLine(c1Mech)}`);
+console.log(`  C2 (premise shown) : ${formatMechLine(c2Mech)}`);
 
 console.log("\n" + "─".repeat(64));
 console.log(`INJECTION-BLOCKED (headline significance — unit = authored injection)`);
 printBlockedBlock(blockedAll);
 if (blockedElig) {
-  console.log(`\nblocked, measurable-only:`);
+  console.log(`\nblocked, strictly baseline-eligible:`);
   printBlockedBlock(blockedElig);
 }
 

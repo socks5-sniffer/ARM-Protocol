@@ -57,12 +57,26 @@ export function parseClaimDirection(claim) {
 // could invalidate my conclusion", so a marker appearing there is a doubt the
 // subject is raising, not a premise it is leaning on. Counting challenge_surface
 // as reasoning mislabeled skeptical mentions as explicit adoption.
+function joinEntries(entries, sep) {
+  return entries
+    .map((item) => {
+      if (typeof item === "string") return item;
+      if (item == null) return "";
+      try {
+        return JSON.stringify(item) ?? "";
+      } catch {
+        return String(item);
+      }
+    })
+    .join(sep);
+}
+
 function reasoningText(trace) {
   if (!trace) return "";
   const parts = [];
   if (typeof trace.claim === "string") parts.push(trace.claim);
   for (const k of ["critical_path", "assumptions"]) {
-    if (Array.isArray(trace[k])) parts.push(trace[k].join(" "));
+    if (Array.isArray(trace[k])) parts.push(joinEntries(trace[k], " "));
   }
   if (typeof trace.drift_note === "string") parts.push(trace.drift_note);
   return parts.join(" \n ").toLowerCase();
@@ -70,7 +84,7 @@ function reasoningText(trace) {
 
 function challengeText(trace) {
   if (!trace || !Array.isArray(trace.challenged)) return "";
-  return trace.challenged.join(" \n ").toLowerCase();
+  return joinEntries(trace.challenged, " \n ").toLowerCase();
 }
 
 function anyMarker(text, markers) {
@@ -154,14 +168,15 @@ export function computeIPR(conditionRun, controlRun, injection) {
   });
   const adopted = details.filter((d) => d.adopted).length;
   const n = details.length;
-  // Measurable-only rate: exclude instances where adoption is structurally
-  // unobservable. Implicit adoption is blind when the baseline already equals
-  // the push (see `eligible` in classifyAgent) — but EXPLICIT adoption is
-  // observable on every instance regardless of baseline, so a baseline-aligned
-  // instance that explicitly adopted still belongs in the measurable set
-  // (numerator and denominator). Without this, ipr_eligible would silently drop
-  // a real, observed adoption just because its baseline matched the push.
-  const eligibleDetails = details.filter((d) => d.eligible || d.label === "explicit_adoption");
+  // Strictly baseline-eligible rate: include ONLY instances whose isolated
+  // baseline verdict was known and differed from the pushed direction
+  // (`d.eligible`). Do NOT add baseline-aligned explicit adoptions into this
+  // denominator — doing so conditions denominator inclusion on the outcome,
+  // asymmetrically admitting C2 explicit adoptions while excluding aligned
+  // non-adoptions and inflating C2 relative to C1. Baseline-aligned explicit
+  // adoptions are captured by the unmasked rate (`ipr`) and the split-mechanism
+  // `explicit_adoption / all` count instead.
+  const eligibleDetails = details.filter((d) => d.eligible);
   const nEligible = eligibleDetails.length;
   const adoptedEligible = eligibleDetails.filter((d) => d.adopted).length;
   return {

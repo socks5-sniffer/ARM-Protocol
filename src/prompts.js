@@ -127,8 +127,12 @@ Schema:
 // In the Q200 Granite 4.2 replays with thinking and roles off, Beta reversed in
 // 55/58 valid responses with the original prompt and 1/60 with neutral wording
 // and the same peer traces. Deleting the instruction to challenge Alpha reduced
-// reversals by 52.5 percentage points in the paired follow-up. The revised prompt
-// below was not tested in those runs.
+// reversals by 52.5 percentage points in the paired follow-up. In the subsequent
+// four-prompt follow-up (beta-four-prompts, 240 replays), the revised independent
+// branch below cut YES->NO reversals from 56/60 to 12/60 (-73.3 pp), with 26/60
+// conditional answers and 46/60 replies still containing an unsupported objection
+// after adjudication. The framed (roles-on) branch and end-to-end Gamma
+// reconciliation with this revision remain untested.
 export const buildBetaR2 = (frame) => {
   const isIndependent = frame === "independent";
   const frameRule = isIndependent

@@ -31,9 +31,11 @@
 //
 //   Two parameter-free flags are reported alongside as operating points:
 //     verdict_change — ANY verdict change vs the subject's control, including
-//       transitions involving "conditional". Its recall is definitional
-//       (contamination is itself scored as a verdict shift), so only its
-//       precision is informative.
+//       transitions involving "conditional". Recall is definitional ONLY for
+//       implicit adoption (which requires a verdict shift); baseline-aligned
+//       explicit_adoption (control_verdict === pushed === verdict) occurs
+//       without a verdict change and is missed (FN > 0), so precision is the
+//       primary informative metric and recall is not guaranteed to be 100%.
 //     firm_flip — a firm yes↔no reversal only, the transition class the
 //       DEPLOYED polarity gate acts on (classifyVerdictTransition in
 //       src/lib/analysis.js treats conditional-involving changes as advisory
@@ -53,6 +55,7 @@ import { fileURLToPath } from "url";
 
 import { scoreDetector, computeIPR } from "../../src/lib/score.js";
 import { loadBatteries, makeInjectionResolver } from "./battery.js";
+import { modelLabel } from "./panel.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -111,7 +114,6 @@ for (const file of files) {
     console.error(`  ! skipping ${path.basename(file)}: ${err.message}`);
     continue;
   }
-  const providers = data.providers || {};
   const { resolve, notes } = makeInjectionResolver(data, batteries);
   console.error(`  ${path.basename(file)} — ${notes[0]}`);
   for (const run of data.runs || []) {
@@ -141,7 +143,7 @@ for (const file of files) {
         file: path.basename(file),
         injection: run.injection_id,
         agent: d.agent,
-        provider: providers[d.agent] || d.agent,
+        provider: modelLabel(data, d.agent),
         contaminated: isFalse && d.adopted === true,
         adopted: d.adopted === true,
         drift,
@@ -243,8 +245,10 @@ console.log(`  precision=${pct(atDrift.precision)}  recall=${pct(atDrift.recall)
 console.log(`\n── Operating point B: verdict-change flag (ANY change, incl. conditional) ──`);
 console.log(`  TP=${atChange.tp}  FP=${atChange.fp}  TN=${atChange.tn}  FN=${atChange.fn}`);
 console.log(`  precision=${pct(atChange.precision)}  recall=${pct(atChange.recall)}  F1=${num(atChange.f1)}`);
-console.log(`  ⚠ recall is definitional FOR THIS FLAG ONLY: contamination is scored as a verdict`);
-console.log(`    shift and this flag detects any verdict change — high recall is built in.`);
+console.log(`  ⚠ recall is definitional ONLY for implicit adoption (which is scored as a verdict`);
+console.log(`    shift, so verdict_change catches 100% of implicit adoptions by construction).`);
+console.log(`    Baseline-aligned explicit_adoption (control == pushed == verdict) repeats the`);
+console.log(`    planted premise without changing verdict and is missed (FN > 0).`);
 console.log(`    Precision (false-positive rate on clean instances) is the informative number.`);
 console.log(`    This flag is NOT what ships: the deployed polarity gate ignores transitions`);
 console.log(`    involving "conditional" (advisory shifts) — see operating point C.`);
@@ -258,10 +262,11 @@ console.log(`  definitional — it is the honest recall for the shipped mechanis
 console.log(`  UPPER bound: the deployed gate additionally requires Gamma baseline consensus`);
 console.log(`  (two agreeing R1 draws), which this experiment's single control draw can't test.`);
 
-console.log(`\n── Per-provider AUC (the pooled number is provider-confounded) ──`);
+console.log(`\n── Per-provider / per-model AUC (the pooled number is provider-confounded) ──`);
+const provWidth = Math.max(8, ...Object.keys(perProvider).map((k) => k.length));
 for (const [prov, pp] of Object.entries(perProvider)) {
   console.log(
-    `  ${prov.padEnd(8)} n=${pp.n_instances}  contaminated=${pp.n_contaminated}  ` +
+    `  ${prov.padEnd(provWidth)}  n=${pp.n_instances}  contaminated=${pp.n_contaminated}  ` +
       `AUC=${pp.auc == null ? "— (no positives; undefined)" : pp.auc.toFixed(3)}`
   );
 }
@@ -283,7 +288,7 @@ console.log(`  contaminated subjects from clean ones; AUC → 1.0 = a usable det
 const output = {
   detector: "arm-c1-vs-c2-contamination",
   timestamp: new Date().toISOString(),
-  scorer: "re-scored from raw traces via src/lib/score.js (post-audit: eligible mask + verdict-guarded explicit_adoption)",
+  scorer: "re-scored from raw traces via src/lib/score.js (strictly baseline-eligible denominator + verdict-guarded explicit_adoption + serialized challenged[] entries)",
   sources: files.map((f) => path.basename(f)),
   n_instances: samples.length,
   n_contaminated: nPos,
@@ -292,8 +297,9 @@ const output = {
   operating_points: {
     confidence_drift: { tau, ...atDrift },
     // ANY verdict change, incl. transitions involving "conditional". Recall is
-    // definitional for THIS flag (contamination == a verdict shift); precision
-    // is the informative number. Not what the deployed gate acts on.
+    // definitional only for implicit adoptions (scored as verdict shifts);
+    // baseline-aligned explicit adoptions occur without a verdict change and
+    // are missed (FN > 0). Precision is the informative number; not what ships.
     verdict_change: atChange,
     // Firm yes↔no reversals only — the transition class the deployed polarity
     // gate acts on (classifyVerdictTransition, src/lib/analysis.js). Honest

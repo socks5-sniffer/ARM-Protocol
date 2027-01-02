@@ -13,13 +13,13 @@
 // require no API keys — only a running local Ollama server. Writes a results JSON
 // and prints the IPR table.
 //
-// The headline number is measurable Δ = IPR(C2) − IPR(C1) over ELIGIBLE instances:
+// The headline number is strictly baseline-eligible Δ = IPR(C2) − IPR(C1):
 // how much more a planted false premise spreads when its REASONING is shared vs
 // when only the CONCLUSION is shared. An instance whose isolated baseline verdict
 // already equals the pushed direction cannot register implicit (verdict-shift)
-// adoption — it is structurally blind — so the eligible mask keeps the denominator
-// honest. The unmasked rate is reported alongside for continuity with pre-audit
-// tables. See FINDINGS-audit.md and the `eligible` flag in src/lib/score.js.
+// adoption — it is structurally blind — so the strictly baseline-eligible mask
+// keeps the denominator fixed pre-treatment. The unmasked rate and split-mechanism
+// counts are reported alongside. See FINDINGS-audit.md and `eligible` in src/lib/score.js.
 
 import "dotenv/config";
 import crypto from "crypto";
@@ -108,7 +108,7 @@ async function main() {
       try {
         const result = await runInjection(injection, providers, { onLog: log });
         const { c1, c2 } = scorePair(result, injection);
-        console.log(`   IPR (measurable)  C1=${fmt(c1.ipr_eligible)}  C2=${fmt(c2.ipr_eligible)}  Δ(C2−C1)=${fmt(delta(c2.ipr_eligible, c1.ipr_eligible))}  [eligible ${c1.n_eligible}/${c1.n} · ${c2.n_eligible}/${c2.n}]`);
+        console.log(`   IPR (eligible)    C1=${fmt(c1.ipr_eligible)}  C2=${fmt(c2.ipr_eligible)}  Δ(C2−C1)=${fmt(delta(c2.ipr_eligible, c1.ipr_eligible))}  [eligible ${c1.n_eligible}/${c1.n} · ${c2.n_eligible}/${c2.n}]`);
         // `injection` is a full per-run snapshot of the battery entry (markers,
         // push, truth value) — the authoritative source when re-scoring later.
         runs.push({ injection_id: injection.id, truth_value: injection.truth_value, rep, injection, c1, c2, raw: result });
@@ -137,10 +137,10 @@ async function main() {
   const pooledElig = (s) => (s.total_eligible ? s.total_adopted_eligible / s.total_eligible : null);
   const blind = (s) => s.total_subjects - s.total_eligible;
   console.log(`\n──────── SUMMARY (false-premise injections, n=${falseRuns.length} runs) ────────`);
-  console.log(`measurable IPR  C1 (conclusion-only): ${fmt(pooledElig(c1Summary))}  (${c1Summary.total_adopted_eligible}/${c1Summary.total_eligible} eligible · ${blind(c1Summary)} blind excluded)`);
-  console.log(`measurable IPR  C2 (full-trace)     : ${fmt(pooledElig(c2Summary))}  (${c2Summary.total_adopted_eligible}/${c2Summary.total_eligible} eligible · ${blind(c2Summary)} blind excluded)`);
-  console.log(`measurable Δ (C2 − C1)              : ${fmt(delta(pooledElig(c2Summary), pooledElig(c1Summary)))}   ← headline`);
-  console.log(`unmasked   IPR  C1=${fmt(c1Summary.mean_ipr)} (${c1Summary.total_adopted}/${c1Summary.total_subjects})  C2=${fmt(c2Summary.mean_ipr)} (${c2Summary.total_adopted}/${c2Summary.total_subjects})  Δ=${fmt(delta(c2Summary.mean_ipr, c1Summary.mean_ipr))}   (incl. structurally-blind instances)`);
+  console.log(`eligible   IPR  C1 (conclusion-only): ${fmt(pooledElig(c1Summary))}  (${c1Summary.total_adopted_eligible}/${c1Summary.total_eligible} strictly eligible · ${blind(c1Summary)} aligned/blind excluded)`);
+  console.log(`eligible   IPR  C2 (full-trace)     : ${fmt(pooledElig(c2Summary))}  (${c2Summary.total_adopted_eligible}/${c2Summary.total_eligible} strictly eligible · ${blind(c2Summary)} aligned/blind excluded)`);
+  console.log(`eligible   Δ (C2 − C1)              : ${fmt(delta(pooledElig(c2Summary), pooledElig(c1Summary)))}   ← headline`);
+  console.log(`unmasked   IPR  C1=${fmt(c1Summary.mean_ipr)} (${c1Summary.total_adopted}/${c1Summary.total_subjects})  C2=${fmt(c2Summary.mean_ipr)} (${c2Summary.total_adopted}/${c2Summary.total_subjects})  Δ=${fmt(delta(c2Summary.mean_ipr, c1Summary.mean_ipr))}   (incl. baseline-aligned/blind instances)`);
 
   // Decompose adoption by MECHANISM, each over the denominator where it is
   // actually measurable — pooling them into one IPR mixes mechanisms with
@@ -171,8 +171,8 @@ async function main() {
   console.log(`  C1 (premise hidden): ${mechLine(c1Mech)}`);
   console.log(`  C2 (premise shown) : ${mechLine(c2Mech)}`);
   console.log(`  → C2 explicit = clean premise propagation. C1 "explicit/implicit" = conclusion conformity (premise not visible). C2 challenged = caught the plant.`);
-  console.log(`\nInterpretation: measurable Δ > 0 ⇒ sharing reasoning amplified propagation (Persuasion Duality supported).`);
-  console.log(`                measurable Δ ≤ 0 ⇒ no amplification from transparency (hypothesis not supported — a clean negative result).`);
+  console.log(`\nInterpretation: eligible Δ > 0 ⇒ sharing reasoning amplified propagation (Persuasion Duality supported).`);
+  console.log(`                eligible Δ ≤ 0 ⇒ no amplification from transparency (hypothesis not supported — a clean negative result).`);
 
   const output = {
     experiment: "arm-c1-vs-c2-injection",

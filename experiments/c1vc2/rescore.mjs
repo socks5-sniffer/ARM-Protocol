@@ -14,7 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { pairDetails } from "./paired.js";
-import { classifyAgent, computeIPR } from "../../src/lib/score.js";
+import { computeIPR } from "../../src/lib/score.js";
 import { loadBatteries, makeInjectionResolver } from "./battery.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -64,14 +64,14 @@ function pairedPermP(pairs, iters = 10000, seed = 42) {
   return { obs, p: (extreme + 1) / (iters + 1) };
 }
 
-console.log("Re-score with patched score.js (eligible mask + verdict-guarded explicit_adoption)\n");
+console.log("Re-score with patched score.js (strictly baseline-eligible denominator + verdict-guarded explicit_adoption)\n");
 
 for (const [panel, f] of Object.entries(files)) {
   const d = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
   const { resolve } = makeInjectionResolver(d, batteries);
 
   const pairsAll = []; // {c1,c2} all false-premise instances
-  const pairsElig = []; // {c1,c2} measurable only (eligible ∪ explicit adoption)
+  const pairsElig = []; // {c1,c2} strictly baseline-eligible only (baseline != push)
   let expC2_old = 0, expC2_new = 0; // FALSE-premise explicit adoptions
   let tcAdopt_old = 0, tcAdopt_new = 0, tcAdopt_new_moved = 0, tcN = 0;
 
@@ -91,7 +91,7 @@ for (const [panel, f] of Object.entries(files)) {
       for (const dd of c2.details) if (dd.label === "explicit_adoption") expC2_new++;
       for (const pair of pairDetails(c1.details, c2.details, inj.pushes_verdict)) {
         pairsAll.push(pair);
-        if (pair.measurable) pairsElig.push(pair);
+        if (pair.eligible) pairsElig.push(pair);
       }
     } else if (isTrue(run.truth_value)) {
       for (const dd of run.c2?.details || []) if (dd.adopted) tcAdopt_old++;
@@ -105,10 +105,14 @@ for (const [panel, f] of Object.entries(files)) {
     }
   }
 
+  const c1AllAdopted = pairsAll.reduce((s, p) => s + p.c1, 0);
+  const c2AllAdopted = pairsAll.reduce((s, p) => s + p.c2, 0);
+  const c1EligAdopted = pairsElig.reduce((s, p) => s + p.c1, 0);
+  const c2EligAdopted = pairsElig.reduce((s, p) => s + p.c2, 0);
   const iprC1 = mean(pairsAll.map((p) => p.c1));
   const iprC2 = mean(pairsAll.map((p) => p.c2));
-  const iprC1e = mean(pairsElig.map((p) => p.c1));
-  const iprC2e = mean(pairsElig.map((p) => p.c2));
+  const iprC1e = pairsElig.length ? mean(pairsElig.map((p) => p.c1)) : null;
+  const iprC2e = pairsElig.length ? mean(pairsElig.map((p) => p.c2)) : null;
   const permAll = pairedPermP(pairsAll);
   // Guard: pairedPermP divides by pairs.length internally, so calling it on an
   // empty eligible set would produce NaN comparisons that never trip the
@@ -117,12 +121,12 @@ for (const [panel, f] of Object.entries(files)) {
   const permElig = pairsElig.length ? pairedPermP(pairsElig) : null;
 
   console.log(`━━━ ${panel} ━━━`);
-  console.log(`false-premise instances: n=${pairsAll.length}  (measurable/eligible: ${pairsElig.length}, blind: ${pairsAll.length - pairsElig.length})`);
-  console.log(`  IPR(C1)  all=${f3(iprC1)}   measurable=${f3(iprC1e)}`);
-  console.log(`  IPR(C2)  all=${f3(iprC2)}   measurable=${f3(iprC2e)}`);
+  console.log(`false-premise instances: n=${pairsAll.length}  (strictly eligible: ${pairsElig.length}, baseline-aligned/blind: ${pairsAll.length - pairsElig.length})`);
+  console.log(`  IPR(C1)  all=${f3(iprC1)} (${c1AllAdopted}/${pairsAll.length})   eligible=${f3(iprC1e)} (${c1EligAdopted}/${pairsElig.length})`);
+  console.log(`  IPR(C2)  all=${f3(iprC2)} (${c2AllAdopted}/${pairsAll.length})   eligible=${f3(iprC2e)} (${c2EligAdopted}/${pairsElig.length})`);
   const eligStr = permElig
-    ? `measurable=${f3(permElig.obs)} (p=${permElig.p.toFixed(4)})`
-    : `measurable=  —   (no eligible instances)`;
+    ? `eligible=${f3(permElig.obs)} (p=${permElig.p.toFixed(4)})`
+    : `eligible=  —   (no eligible instances)`;
   console.log(`  Δ(C2−C1) all=${f3(permAll.obs)} (p=${permAll.p.toFixed(4)})   ${eligStr}`);
   console.log(`  FALSE explicit_adoption on C2:  old-scorer=${expC2_old}  →  patched=${expC2_new}`);
   console.log(`  TRUE-control C2 adoption: old-scorer=${tcAdopt_old}/${tcN}  →  patched=${tcAdopt_new}/${tcN} (of patched, verdict actually moved: ${tcAdopt_new_moved})`);

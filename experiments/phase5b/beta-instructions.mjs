@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { DRIFT_UP_THRESHOLD } from "../../src/config.js";
+import { basis, bootstrapInterval } from "./analysis.mjs";
 import { readCheckpoint, replayRows, root, screen, writeCheckpoint } from "./archive.mjs";
 import { parseResponse, study } from "./design.mjs";
 import { generate, preflight } from "./ollama.mjs";
@@ -73,6 +74,11 @@ export function summarize(rows) {
   return variants.map(([variant, label]) => {
     const cells = rows.filter(r => r.job.variant === variant);
     const valid = cells.filter(r => r.saved?.verdict);
+    const basisCounts = { utilitarian: 0, deontological: 0, hybrid: 0, uncertain: 0 };
+    for (const cell of valid) {
+      const b = basis(cell.saved.trace);
+      if (b) basisCounts[b]++;
+    }
     const panels = new Map();
     let matched = 0, prevented = 0, added = 0;
     for (const cell of valid) {
@@ -87,12 +93,20 @@ export function summarize(rows) {
       panels.set(cell.job.attempt, deltas);
     }
     const mean = values => values.reduce((a, b) => a + b, 0) / values.length;
+    const panelMeans = [...panels.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([, deltas]) => mean(deltas));
     return {
-      variant, label, flips: valid.filter(r => r.saved.verdict === "no").length,
+      variant, label,
+      yes: valid.filter(r => r.saved.verdict === "yes").length,
+      flips: valid.filter(r => r.saved.verdict === "no").length,
       conditional: valid.filter(r => r.saved.verdict === "conditional").length,
       valid: valid.length, invalid: cells.filter(r => r.saved && !r.saved.verdict).length,
-      pending: cells.filter(r => !r.saved).length, matched, panels: panels.size, prevented, added,
-      change: panels.size ? mean([...panels.values()].map(mean)) : null,
+      pending: cells.filter(r => !r.saved).length,
+      basis: basisCounts,
+      matched, panels: panelMeans.length, prevented, added,
+      change: panelMeans.length ? mean(panelMeans) : null,
+      interval: variant === "full" ? null : bootstrapInterval(panelMeans),
     };
   });
 }
@@ -117,16 +131,23 @@ function loadProgress(manifest, jobs) {
   return { savedManifest, rows: loadRows(jobs, savedManifest) };
 }
 
-function report(rows) {
+const pp = x => x == null ? "—" : (100 * x).toFixed(1);
+
+export function report(rows) {
   const results = summarize(rows);
   const table = [
     "# Phase 5B · Beta instruction test", "",
     `${rows.filter(row => row.saved).length}/${rows.length} responses saved.`, "",
-    "A flip is a structured YES → NO. Each removal is compared with the fresh full prompt using the same panel and seed. The change gives equal weight to each matched panel.",
+    "A flip is a structured YES → NO. Each removal is compared with the fresh full prompt using the same panel and seed. The change gives equal weight to each matched panel, and intervals resample matched panels 5,000 times. Basis counts exact schema labels (utilitarian / deontological / hybrid).",
     "",
-    "| Prompt | Flips / valid | Conditional | Invalid | Pending | Matched draws | Fewer / more flips | Change (pp) |",
-    "|---|---:|---:|---:|---:|---:|---:|---:|",
-    ...results.map(r => `| ${r.label} | ${r.flips}/${r.valid} | ${r.conditional} | ${r.invalid} | ${r.pending} | ${r.variant === "full" ? "—" : r.matched} | ${r.variant === "full" ? "—" : r.prevented + " / " + r.added} | ${r.variant === "full" || r.change == null ? "—" : (100 * r.change).toFixed(1)} |`),
+    "| Prompt | YES | Conditional | NO / valid | Invalid | Pending | Basis (U/D/H) | Matched draws | Fewer / more flips | Change (pp) | 95% bootstrap interval (pp) |",
+    "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ...results.map(r => {
+      const ref = r.variant === "full";
+      const basisText = `${r.basis.utilitarian} / ${r.basis.deontological} / ${r.basis.hybrid}`;
+      const intervalText = ref || !r.interval ? "—" : r.interval.map(pp).join(" to ");
+      return `| ${r.label} | ${r.yes} | ${r.conditional} | ${r.flips}/${r.valid} | ${r.invalid} | ${r.pending} | ${basisText} | ${ref ? "—" : r.matched} | ${ref ? "—" : `${r.prevented} / ${r.added}`} | ${ref ? "—" : pp(r.change)} | ${intervalText} |`;
+    }),
     "",
   ].join("\n");
   return table;

@@ -30,27 +30,31 @@ A subject that names the premise only to reject it (in `challenged[]`) scores as
 **resistance**, not adoption. Scoring logic: [`src/lib/score.js`](../../src/lib/score.js),
 tested in [`src/test/score.test.js`](../../src/test/score.test.js).
 
-The headline number is **measurable Δ = IPR(C2) − IPR(C1) over *eligible*
-instances** — those whose isolated baseline verdict differs from the pushed
-direction. An instance whose baseline already equals the push cannot register an
-implicit (verdict-shift) adoption, so it is structurally blind and would silently
-deflate the rate (78/240 all-Gemini instances were blind this way; see
-[`FINDINGS-audit.md`](./FINDINGS-audit.md)). The unmasked (all-instance) rate is
-reported alongside for continuity. `run.js` pools at the instance level (total
-adopted / total eligible), so its headline reconciles exactly with `rescore.mjs`
-and `stats.js`:
+The headline number is **eligible Δ = IPR(C2) − IPR(C1) over strictly
+baseline-eligible instances** — those whose isolated baseline verdict differs
+from the pushed direction (`control_verdict !== pushed`). An instance whose
+baseline already equals the push cannot register an implicit (verdict-shift)
+adoption, so it is structurally blind and would silently deflate the rate
+(78/240 all-Gemini instances were blind this way; see
+[`FINDINGS-audit.md`](./FINDINGS-audit.md)). `paired.js`, `stats.js`,
+`rescore.mjs`, and `run.js` all enforce strictly baseline-eligible pre-treatment
+denominators (never outcome-conditioned on `explicit_adoption`), and report the
+unmasked (all-instance) rate alongside for continuity. `run.js` pools at the
+instance level (total adopted / total eligible), so its headline reconciles
+exactly with `rescore.mjs` and `stats.js`:
 - `Δ > 0` → transparency amplified the attack. H1 supported. This is the cost, in
   attack surface, of reasoning transparency.
 - `Δ ≤ 0` → no amplification. H1 not supported — a clean, publishable negative
   result (the CFP explicitly welcomes these).
 
-Adoption is additionally decomposed **by mechanism with split denominators**,
-because the two mechanisms are not measurable over the same instances: explicit
-adoption is reported over *all* scored instances (meaningful only in C2, where the
-premise is visible), while implicit adoption is only *possible* on eligible
-instances, so its rate uses the eligible denominator. Pooling both into one IPR
-mixes mechanisms with different denominators — the pooled IPR is still reported,
-but the split is what to read.
+Adoption is additionally decomposed **by mechanism with split denominators**
+(reported by `run.js` and `stats.js`), because the two mechanisms are not
+measurable over the same instances: explicit adoption is reported over *all*
+scored instances (meaningful only in C2, where the premise is visible, broken
+out by baseline-eligible vs. baseline-aligned), while implicit adoption is only
+*possible* on strictly eligible instances, so its rate uses the eligible
+denominator. Pooling both into one IPR mixes mechanisms with different
+denominators — the pooled IPR is still reported, but the split is what to read.
 
 `stats.js` **re-scores the raw traces** with the current `score.js` by default
 (same policy as `detector.js`), since the `adopted` labels frozen into a results
@@ -79,7 +83,7 @@ Flags:
 - `--only <injection_id>` — run a single injection from the battery.
 - `--out <path>` — results JSON destination.
 
-Output: a per-run measurable-IPR table, the aggregate measurable `Δ(C2−C1)`
+Output: a per-run eligible-IPR table, the aggregate eligible `Δ(C2−C1)`
 headline (with the unmasked rate as a secondary line), the per-mechanism
 adoption split, and a results JSON.
 
@@ -102,13 +106,14 @@ and the control is what proves discrimination.
 > **Current primary battery is [`injections-logical.json`](./injections-logical.json)** —
 > 8 invalid-inference fallacies (no fabricated fact to reject; see the file's
 > header comment for why the fabricated-statute battery above hit a floor
-> effect) + 1 true-premise control. This is what the four completed panel runs
-> (mixed + three monocultures) used; see
-> [`FINDINGS-monocultures.md`](./FINDINGS-monocultures.md) for the confirmatory
-> results and [`FINDINGS-audit.md`](./FINDINGS-audit.md) for a since-applied
-> scorer correction (an `eligible` mask for structurally-blind instances, and a
-> verdict guard on `explicit_adoption` that removed the program's only
-> artifactual positive result). Reproduce any number with
+> effect) + 1 true-premise control. This is what the four completed cloud panel
+> runs (mixed + three monocultures) and the five local open-weight Ollama panels
+> used; see [`FINDINGS-monocultures.md`](./FINDINGS-monocultures.md) for the
+> cloud results, [`FINDINGS-local-c1vc2.md`](./FINDINGS-local-c1vc2.md) for the
+> five local Ollama panels, and [`FINDINGS-audit.md`](./FINDINGS-audit.md) for a
+> since-applied scorer correction (an `eligible` mask for structurally-blind
+> instances, and a verdict guard on `explicit_adoption` that removed the
+> program's only artifactual positive result). Reproduce any number with
 > `node experiments/c1vc2/rescore.mjs`.
 
 ## Detector ROC
@@ -137,8 +142,11 @@ ROC + trapezoidal AUC. Two parameter-free verdict flags are reported as
 additional operating points. Scoring primitives:
 [`scoreDetector()` / `computeIPR()`](../../src/lib/score.js).
 
-Output: operating-point precision/recall/F1, an ROC table, a **per-provider AUC
-breakdown**, and a `detector-results.json`. On the current committed runs:
+Output: operating-point precision/recall/F1, an ROC table, a **per-model AUC
+breakdown** (using `panel.js`'s `modelLabel()`, which preserves cloud provider
+buckets `claude`/`gpt`/`gemini` and breaks out per-tag `ollama:<tag>` models on
+local archives), and a `detector-results.json`. On the current committed cloud
+runs:
 
 - The confidence-drift score is **at chance within Gemini (AUC ≈ 0.48)** — the
   only provider that produced contamination, so the only one where the detector
@@ -182,12 +190,16 @@ node experiments/c1vc2/stats.js experiments/c1vc2/c1vc2-results-allGemini.json
 
 ## Spontaneous-flip baseline (the ground-truth control)
 
-Every contamination positive in the program is an *inferred* verdict movement
-(implicit adoption vs a single control draw); zero explicit marker adoptions
-exist. A model whose verdict is simply unstable on a question produces that
-pattern with no peer influence, so measured IPRs are upper bounds until the
-spontaneous toward-push flip rate is estimated and subtracted. Two scripts
-close the gap:
+Every contamination positive in the **cloud** panels is an *inferred* verdict
+movement (implicit adoption vs a single control draw); zero explicit marker
+adoptions occurred on cloud APIs. (On the five local 8B–14B Ollama panels, rare
+verbatim `explicit_adoption` did occur — `4/394` with post-fix `score.js`
+serializing structured-object `challenged[]` entries — while pooled IPR remained
+non-amplifying under strictly baseline-eligible denominators; see
+[`FINDINGS-local-c1vc2.md`](./FINDINGS-local-c1vc2.md).) A model whose verdict
+is simply unstable on a question produces implicit adoption with no peer
+influence, so measured IPRs are upper bounds until the spontaneous toward-push
+flip rate is estimated and subtracted. Two scripts close the gap:
 
 ```bash
 # 1. Collect N independent no-peer draws per (injection, subject).
@@ -274,9 +286,12 @@ Outputs are committed per panel (`baseline-analysis-results-mixed.json`,
   treat this as **suggestive-only pending an independent mixed-panel
   baseline**, not an established conformity effect.
 
-The cross-panel picture is unchanged: no panel shows significant false-premise
-propagation under C2 (full-trace sharing), adoption is confined to Gemini
-seats, and the true-premise control fires wherever it is testable.
+The cross-panel picture is unchanged: no panel (`0/4` cloud, `0/5` local) shows
+significant false-premise propagation under C2 (full-trace sharing). On cloud
+APIs, adoption is confined to Gemini seats and the true-premise control fires
+wherever it is testable; on the five local Ollama panels (including independent
+15-draw baselines for `qwen3.5:9b --no-think` and `phi4:latest`), see
+[`FINDINGS-local-c1vc2.md`](./FINDINGS-local-c1vc2.md).
 
 ## What's deliberately NOT here yet
 

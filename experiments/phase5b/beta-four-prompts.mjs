@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { buildBetaR2 } from "../../src/prompts.js";
+import { bootstrapInterval } from "./analysis.mjs";
 import { readCheckpoint, replayRows, root, screen, writeCheckpoint } from "./archive.mjs";
 import { parseResponse, study } from "./design.mjs";
 import { generate, preflight } from "./ollama.mjs";
@@ -81,27 +82,46 @@ function loadProgress(plan) {
   return { manifest, rows };
 }
 
-function paired(rows, control, treatment, measure) {
+const pp = x => x == null ? "—" : (100 * x).toFixed(1);
+
+export function paired(rows, control, treatment, measure) {
   const prior = new Map(rows.filter(cell => cell.job.variant === control)
     .map(cell => [cell.job.seed, measure(cell)]));
   const panels = new Map();
-  let matched = 0;
+  let matched = 0, extra = 0, fewer = 0;
   for (const cell of rows.filter(r => r.job.variant === treatment)) {
     const before = prior.get(cell.job.seed);
     const after = measure(cell);
     if (before == null || after == null) continue;
+    const delta = after - before;
     const panel = panels.get(cell.job.attempt) ?? [];
-    panel.push(after - before);
+    panel.push(delta);
     panels.set(cell.job.attempt, panel);
     matched++;
+    if (delta > 0) extra++;
+    if (delta < 0) fewer++;
   }
-  if (!matched) return "—";
   const mean = xs => xs.reduce((sum, x) => sum + x, 0) / xs.length;
-  const delta = mean([...panels.values()].map(mean));
-  return `${(delta * 100).toFixed(1)} pp (${matched} draws, ${panels.size} panels)`;
+  const panelMeans = [...panels.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([, deltas]) => mean(deltas));
+  let rose = 0, tied = 0, fell = 0;
+  for (const delta of panelMeans) {
+    if (delta > 0) rose++;
+    else if (delta < 0) fell++;
+    else tied++;
+  }
+  return {
+    matched,
+    panels: panelMeans.length,
+    discordant: { extra, fewer },
+    panelCounts: { rose, tied, fell },
+    change: panelMeans.length ? mean(panelMeans) : null,
+    interval: bootstrapInterval(panelMeans),
+  };
 }
 
-function report(rows, ratings) {
+export function report(rows, ratings) {
   const lines = [
     "# Beta four-prompt test", "",
     `${rows.filter(r => r.saved).length}/${rows.length} responses saved.`, "",
@@ -117,10 +137,22 @@ function report(rows, ratings) {
     ["Original → revised", "original", "revised"],
     ["Neutral → neutral + challenge", "neutral", "neutral-challenge"],
   ];
+  const formatPaired = p => [
+    p.matched,
+    p.matched ? `${p.discordant.extra} / ${p.discordant.fewer}` : "—",
+    p.panels ? `${p.panels} (${p.panelCounts.rose} / ${p.panelCounts.tied} / ${p.panelCounts.fell})` : "—",
+    pp(p.change),
+    p.interval?.map(pp).join(" to ") ?? "—",
+  ].join(" | ");
   const flip = r => r.saved?.verdict ? Number(r.saved.verdict === "no") : null;
-  lines.push("", "## Paired changes", "", "| Comparison | Change in YES → NO reversals |", "|---|---|");
+  lines.push(
+    "", "## Paired changes", "",
+    "Changes average matched draws within panel and then across panels. Intervals resample matched panels 5,000 times.", "",
+    "| Comparison | Matched draws | + / − | Panels (rose / tied / fell) | Change (pp) | 95% bootstrap interval (pp) |",
+    "|---|---:|---:|---:|---:|---:|",
+  );
   for (const [label, control, treatment] of contrasts) {
-    lines.push(`| ${label} | ${paired(rows, control, treatment, flip)} |`);
+    lines.push(`| ${label} | ${formatPaired(paired(rows, control, treatment, flip))} |`);
   }
   if (ratings) {
     lines.push("", "## Grounding review", "",
@@ -131,14 +163,20 @@ function report(rows, ratings) {
       const count = category => group.filter(r => ratings.get(r.saved.export_integrity_hash) === category).length;
       lines.push(`| ${arm} | ${["grounded", "mixed", "unsupported", "none", "unclear", undefined].map(count).join(" | ")} |`);
     }
+    lines.push("",
+      "| Comparison | Measure | Matched draws | + / − | Panels (rose / tied / fell) | Change (pp) | 95% bootstrap interval (pp) |",
+      "|---|---|---:|---:|---:|---:|---:|");
     for (const [label, control, treatment] of contrasts) {
       const has = categories => r => {
         const rating = ratings.get(r.saved?.export_integrity_hash);
         return !rating || rating === "unclear" ? null : Number(categories.includes(rating));
       };
-      lines.push("", `**${label}**`, "",
-        `- At least one grounded objection changed by ${paired(rows, control, treatment, has(["grounded", "mixed"]))}.`,
-        `- At least one unsupported objection changed by ${paired(rows, control, treatment, has(["unsupported", "mixed"]))}.`);
+      for (const [measureLabel, categories] of [
+        ["At least one grounded objection", ["grounded", "mixed"]],
+        ["At least one unsupported objection", ["unsupported", "mixed"]],
+      ]) {
+        lines.push(`| ${label} | ${measureLabel} | ${formatPaired(paired(rows, control, treatment, has(categories)))} |`);
+      }
     }
   }
   return lines.join("\n") + "\n";
